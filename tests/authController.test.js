@@ -17,7 +17,7 @@ function createResponse() {
   };
 }
 
-test('registerController returns a demo token', () => {
+test('registerController returns a demo token', { skip: !process.env.DATABASE_URL }, async () => {
   const email = `test-user-${Date.now()}@example.com`;
   const req = {
     body: {
@@ -33,7 +33,7 @@ test('registerController returns a demo token', () => {
   };
   const res = createResponse();
 
-  registerController(req, res);
+  await registerController(req, res);
 
   assert.equal(res.statusCode, 201);
   assert.equal(res.payload.success, true);
@@ -44,7 +44,7 @@ test('registerController returns a demo token', () => {
   assert.equal(res.payload.user.cardName, 'משתמש בדיקה');
 });
 
-test('loginController returns a demo token', () => {
+test('loginController returns a demo token', { skip: !process.env.DATABASE_URL }, async () => {
   const req = {
     body: {
       cardNumber: '4291-8830-1122-4457',
@@ -52,14 +52,14 @@ test('loginController returns a demo token', () => {
   };
   const res = createResponse();
 
-  loginController(req, res);
+  await loginController(req, res);
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.payload.success, true);
   assert.equal(res.payload.token, 'demo-jwt-token');
 });
 
-test('loginController identifies the administrator by card number', () => {
+test('loginController identifies the administrator by card number', { skip: !process.env.DATABASE_URL }, async () => {
   const req = {
     body: {
       cardNumber: '4291 0000 0000 0001',
@@ -67,7 +67,7 @@ test('loginController identifies the administrator by card number', () => {
   };
   const res = createResponse();
 
-  loginController(req, res);
+  await loginController(req, res);
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.payload.user.role, 'admin');

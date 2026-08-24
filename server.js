@@ -3,9 +3,10 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import authRoutes from './src/backend/routes/authRoutes.js';
+import adminAuthRoutes from './src/backend/routes/adminAuthRoutes.js';
 import adminRoutes from './src/backend/routes/adminRoutes.js';
 import cardRoutes from './src/backend/routes/cardRoutes.js';
-import { requireAuth, requireAdmin } from './src/backend/middleware/authMiddleware.js';
+import { requireAdminJwt } from './src/backend/middleware/authMiddleware.js';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -16,7 +17,8 @@ app.use(express.json());
 
 app.use('/api', authRoutes);
 app.use('/api/cards', cardRoutes);
-app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
+app.use('/api/admin/auth', adminAuthRoutes);
+app.use('/api/admin', requireAdminJwt, adminRoutes);
 
 app.post('/api/chat', async (req, res) => {
   const { question, history = [], system } = req.body;
@@ -53,19 +55,19 @@ app.get('/api/users', (req, res) => {
   res.json({ users: [] });
 });
 
-app.get('/api/votes', (req, res) => {
+app.get('/api/votes', async (req, res) => {
   try {
-    const db = getDatabase();
+    const db = await getDatabase();
     const month = new Date().toISOString().slice(0, 7);
-    const rows = db.prepare(`
+    const { rows } = await db.query(`
       SELECT optionId, COUNT(*) AS count
       FROM member_votes
-      WHERE month = ?
+      WHERE month = $1
       GROUP BY optionId
-    `).all(month);
+    `, [month]);
     const userEmail = String(req.query.userEmail || '').trim().toLowerCase();
     const selection = userEmail
-      ? db.prepare('SELECT optionId FROM member_votes WHERE month = ? AND userEmail = ?').get(month, userEmail)
+      ? (await db.query('SELECT optionid AS "optionId" FROM member_votes WHERE month = $1 AND useremail = $2', [month, userEmail])).rows[0]
       : null;
     res.json({ votes: rows, month, selectedOptionId: selection?.optionId || null });
   } catch (err) {
@@ -73,50 +75,50 @@ app.get('/api/votes', (req, res) => {
   }
 });
 
-app.post('/api/votes', (req, res) => {
+app.post('/api/votes', async (req, res) => {
   try {
-    const db = getDatabase();
+    const db = await getDatabase();
     const optionId = String(req.body.optionId || '').trim();
     const userEmail = String(req.body.userEmail || '').trim().toLowerCase();
-    if (!optionId || !userEmail || !findUserByEmail(userEmail)) {
+    if (!optionId || !userEmail || !(await findUserByEmail(userEmail))) {
       return res.status(400).json({ error: 'יש להתחבר כדי להצביע למוצר' });
     }
     const month = new Date().toISOString().slice(0, 7);
-    db.prepare(`
+    await db.query(`
       INSERT INTO member_votes (month, userEmail, optionId)
-      VALUES (?, ?, ?)
+      VALUES ($1, $2, $3)
       ON CONFLICT(month, userEmail) DO UPDATE SET
-        optionId = excluded.optionId,
+        optionId = EXCLUDED.optionId,
         updatedAt = CURRENT_TIMESTAMP
-    `).run(month, userEmail, optionId);
-    const rows = db.prepare(`
+    `, [month, userEmail, optionId]);
+    const { rows } = await db.query(`
       SELECT optionId, COUNT(*) AS count
       FROM member_votes
-      WHERE month = ?
+      WHERE month = $1
       GROUP BY optionId
-    `).all(month);
+    `, [month]);
     res.json({ votes: rows, month, selectedOptionId: optionId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get('/api/community-posts', (req, res) => {
+app.get('/api/community-posts', async (req, res) => {
   try {
-    const db = getDatabase();
-    const posts = db.prepare('SELECT * FROM community_posts WHERE status != ? ORDER BY createdAt DESC').all('hidden');
+    const db = await getDatabase();
+    const { rows: posts } = await db.query("SELECT * FROM community_posts WHERE status != 'hidden' ORDER BY createdat DESC");
     res.json({ posts });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/community-posts', (req, res) => {
+app.post('/api/community-posts', async (req, res) => {
   try {
-    const db = getDatabase();
+    const db = await getDatabase();
     const { author, text } = req.body;
-    const result = db.prepare('INSERT INTO community_posts (author, text, status) VALUES (?, ?, ?)').run(author || 'אתם', text, 'visible');
-    const post = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(result.lastInsertRowid);
+    const { rows } = await db.query("INSERT INTO community_posts (author, text, status) VALUES ($1, $2, 'visible') RETURNING *", [author || 'אתם', text]);
+    const post = rows[0];
     res.status(201).json({ post });
   } catch (err) {
     res.status(500).json({ error: err.message });

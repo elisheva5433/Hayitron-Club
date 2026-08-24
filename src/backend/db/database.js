@@ -1,365 +1,134 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import bcrypt from 'bcryptjs';
+import { Pool } from 'pg';
 import { BENEFITS_BUSINESSES } from '../../data/benefitsData.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const ADMIN_EMAIL = 'admin@hayitron.co.il';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'HayitronAdm!2026';
 const ADMIN_CARD_NUMBER = process.env.ADMIN_CARD_NUMBER || '4291 0000 0000 0001';
 const LEGACY_ADMIN_PASSWORDS = new Set(['admin1234']);
 
-export function initializeDatabase(dbPath = path.join(__dirname, '..', '..', '..', 'data', 'hayitron.db')) {
-  const resolvedPath = path.resolve(dbPath);
-  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+function isBcryptHash(value) {
+  return /^\$2[aby]\$/.test(String(value || ''));
+}
 
-  const db = new DatabaseSync(resolvedPath);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password TEXT NOT NULL,
-      cardNumber TEXT,
-      idNumber TEXT,
-      address TEXT,
-      phone TEXT,
-      cardName TEXT,
-      balance REAL NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active',
-      role TEXT NOT NULL DEFAULT 'user',
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
+const camelCaseColumns = new Map([
+  ['cardnumber', 'cardNumber'], ['idnumber', 'idNumber'], ['cardname', 'cardName'],
+  ['createdat', 'createdAt'], ['updatedat', 'updatedAt'], ['cardid', 'cardId'],
+  ['benefitid', 'benefitId'], ['userid', 'userId'], ['cardtitle', 'cardTitle'],
+  ['purchasername', 'purchaserName'], ['purchaserphone', 'purchaserPhone'], ['purchaseremail', 'purchaserEmail'],
+  ['holdername', 'holderName'], ['holderidnumber', 'holderIdNumber'], ['holderaddress', 'holderAddress'],
+  ['holderphone', 'holderPhone'], ['holderemail', 'holderEmail'], ['holdercardname', 'holderCardName'],
+  ['deliverymethod', 'deliveryMethod'], ['pickuppoint', 'pickupPoint'], ['shippingfee', 'shippingFee'],
+  ['cardprice', 'cardPrice'], ['totalamount', 'totalAmount'], ['paymentstatus', 'paymentStatus'],
+  ['paymentreference', 'paymentReference'], ['paymentcardlast4', 'paymentCardLast4'], ['paidat', 'paidAt'],
+  ['optionid', 'optionId'], ['imagepath', 'imagePath'], ['actoremail', 'actorEmail'],
+  ['entitytype', 'entityType'], ['entityid', 'entityId'], ['businessname', 'businessName'],
+  ['targetprice', 'targetPrice'], ['closesat', 'closesAt'], ['detailsjson', 'detailsJson'],
+  ['benefittext', 'benefitText'], ['totalusers', 'totalUsers'], ['activeusers', 'activeUsers'],
+  ['twofasecret', 'twoFactorSecret'], ['twofaenabled', 'twoFactorEnabled'],
+]);
+
+function mapRow(row) {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [camelCaseColumns.get(key) || key, value]));
+}
+
+function toPostgresSql(sql) {
+  let index = 0;
+  const converted = sql
+    .replace(/INSERT OR IGNORE INTO/gi, 'INSERT INTO')
+    .replace(/\bdatetime\(([^)]+)\)/gi, '$1')
+    .replace(/\?/g, () => `$${++index}`);
+  return /INSERT INTO\s+(card_benefits|user_cards)\b/i.test(converted) && !/ON CONFLICT/i.test(converted)
+    ? `${converted.trim().replace(/;$/, '')} ON CONFLICT DO NOTHING`
+    : converted;
+}
+
+function createDatabase(connectionString = process.env.DATABASE_URL) {
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required. Configure a PostgreSQL connection string.');
+  }
+  const pool = new Pool({
+    connectionString,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : undefined,
+  });
+  return {
+    async query(sql, values = []) {
+      const result = await pool.query(toPostgresSql(sql), values);
+      if (Array.isArray(result)) {
+        return result;
+      }
+      return { ...result, rows: result.rows.map(mapRow) };
+    },
+    async close() { await pool.end(); },
+  };
+}
+
+async function executeSchema(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password TEXT NOT NULL, cardnumber TEXT, idnumber TEXT, address TEXT, phone TEXT, cardname TEXT, balance DOUBLE PRECISION NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', role TEXT NOT NULL DEFAULT 'user', twofasecret TEXT, twofaenabled BOOLEAN NOT NULL DEFAULT FALSE, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS twofasecret TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS twofaenabled BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, cardname TEXT NOT NULL, title TEXT NOT NULL, audience TEXT NOT NULL DEFAULT 'general', price TEXT NOT NULL, period TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', parentcardid TEXT);
+    CREATE TABLE IF NOT EXISTS benefits (id TEXT PRIMARY KEY, businessname TEXT NOT NULL, category TEXT NOT NULL, region TEXT NOT NULL, perk TEXT NOT NULL DEFAULT '', benefittext TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', detailsjson TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS card_benefits (cardid TEXT NOT NULL REFERENCES cards(id), benefitid TEXT NOT NULL REFERENCES benefits(id), PRIMARY KEY (cardid, benefitid));
+    CREATE TABLE IF NOT EXISTS user_cards (userid INTEGER NOT NULL REFERENCES users(id), cardid TEXT NOT NULL REFERENCES cards(id), createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (userid, cardid));
+    CREATE TABLE IF NOT EXISTS card_orders (id SERIAL PRIMARY KEY, cardid TEXT NOT NULL, cardtitle TEXT NOT NULL, cardnumber TEXT UNIQUE, purchasername TEXT NOT NULL, purchaserphone TEXT NOT NULL, purchaseremail TEXT NOT NULL, holdername TEXT NOT NULL, holderidnumber TEXT NOT NULL, holderaddress TEXT NOT NULL, holderphone TEXT NOT NULL, holderemail TEXT NOT NULL, holdercardname TEXT NOT NULL, deliverymethod TEXT NOT NULL, pickuppoint TEXT, shippingfee DOUBLE PRECISION NOT NULL DEFAULT 0, cardprice DOUBLE PRECISION NOT NULL, totalamount DOUBLE PRECISION NOT NULL, paymentstatus TEXT NOT NULL DEFAULT 'pending', paymentreference TEXT, paymentcardlast4 TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, paidat TIMESTAMPTZ);
+    CREATE TABLE IF NOT EXISTS votes (id SERIAL PRIMARY KEY, month TEXT NOT NULL, optionid TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, UNIQUE(month, optionid));
+    CREATE TABLE IF NOT EXISTS member_votes (month TEXT NOT NULL, useremail TEXT NOT NULL REFERENCES users(email), optionid TEXT NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (month, useremail));
+    CREATE TABLE IF NOT EXISTS admin_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS banners (id SERIAL PRIMARY KEY, title TEXT NOT NULL, placement TEXT NOT NULL, imagepath TEXT, status TEXT NOT NULL DEFAULT 'draft', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS broadcast_messages (id SERIAL PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, recipients INTEGER NOT NULL DEFAULT 0, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS audit_logs (id SERIAL PRIMARY KEY, actoremail TEXT NOT NULL, action TEXT NOT NULL, entitytype TEXT NOT NULL, entityid TEXT, details TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS transactions (id SERIAL PRIMARY KEY, useremail TEXT NOT NULL, businessname TEXT NOT NULL, category TEXT NOT NULL, region TEXT NOT NULL, amount DOUBLE PRECISION NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS community_posts (id SERIAL PRIMARY KEY, author TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'visible', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS surveys (id SERIAL PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS survey_answers (id SERIAL PRIMARY KEY, surveyid INTEGER NOT NULL REFERENCES surveys(id), label TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS purchase_groups (id SERIAL PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, region TEXT NOT NULL, supplier TEXT, closesat TEXT, inventory INTEGER NOT NULL DEFAULT 0, targetprice DOUBLE PRECISION NOT NULL, participants INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
   `);
+}
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS cards (
-      id TEXT PRIMARY KEY,
-      cardName TEXT NOT NULL,
-      title TEXT NOT NULL,
-      audience TEXT NOT NULL DEFAULT 'general',
-      price TEXT NOT NULL,
-      period TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      parentCardId TEXT
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS benefits (
-      id TEXT PRIMARY KEY,
-      businessName TEXT NOT NULL,
-      category TEXT NOT NULL,
-      region TEXT NOT NULL,
-      perk TEXT NOT NULL DEFAULT '',
-      benefitText TEXT NOT NULL DEFAULT '',
-      logo TEXT NOT NULL DEFAULT '',
-      detailsJson TEXT NOT NULL
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS card_benefits (
-      cardId TEXT NOT NULL,
-      benefitId TEXT NOT NULL,
-      PRIMARY KEY (cardId, benefitId),
-      FOREIGN KEY (cardId) REFERENCES cards(id),
-      FOREIGN KEY (benefitId) REFERENCES benefits(id)
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS user_cards (
-      userId INTEGER NOT NULL,
-      cardId TEXT NOT NULL,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (userId, cardId),
-      FOREIGN KEY (userId) REFERENCES users(id),
-      FOREIGN KEY (cardId) REFERENCES cards(id)
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS votes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      month TEXT NOT NULL,
-      optionId TEXT NOT NULL,
-      count INTEGER NOT NULL DEFAULT 0,
-      UNIQUE(month, optionId)
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS member_votes (
-      month TEXT NOT NULL,
-      userEmail TEXT NOT NULL,
-      optionId TEXT NOT NULL,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (month, userEmail),
-      FOREIGN KEY (userEmail) REFERENCES users(email)
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS admin_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS banners (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      placement TEXT NOT NULL,
-      imagePath TEXT,
-      status TEXT NOT NULL DEFAULT 'draft',
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS broadcast_messages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      subject TEXT NOT NULL,
-      body TEXT NOT NULL,
-      recipients INTEGER NOT NULL DEFAULT 0,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      actorEmail TEXT NOT NULL,
-      action TEXT NOT NULL,
-      entityType TEXT NOT NULL,
-      entityId TEXT,
-      details TEXT,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS transactions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      userEmail TEXT NOT NULL,
-      businessName TEXT NOT NULL,
-      category TEXT NOT NULL,
-      region TEXT NOT NULL,
-      amount REAL NOT NULL,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS community_posts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      author TEXT NOT NULL,
-      text TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'visible',
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS surveys (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'active',
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS survey_answers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      surveyId INTEGER NOT NULL,
-      label TEXT NOT NULL,
-      count INTEGER NOT NULL DEFAULT 0,
-      FOREIGN KEY (surveyId) REFERENCES surveys(id)
-    );
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS purchase_groups (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      category TEXT NOT NULL,
-      region TEXT NOT NULL,
-      supplier TEXT,
-      closesAt TEXT,
-      inventory INTEGER NOT NULL DEFAULT 0,
-      targetPrice REAL NOT NULL,
-      participants INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'open',
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  // add role column to existing DBs that predate this column
-  try { db.exec(`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'`); } catch {}
-  try { db.exec(`ALTER TABLE users ADD COLUMN idNumber TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE users ADD COLUMN address TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE users ADD COLUMN phone TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE users ADD COLUMN cardName TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE banners ADD COLUMN imagePath TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE purchase_groups ADD COLUMN supplier TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE purchase_groups ADD COLUMN closesAt TEXT`); } catch {}
-  try { db.exec(`ALTER TABLE purchase_groups ADD COLUMN inventory INTEGER NOT NULL DEFAULT 0`); } catch {}
-
-  // ensure admin user exists with correct role
-  const adminUser = db.prepare('SELECT id, password FROM users WHERE email = ?').get(ADMIN_EMAIL);
-  const adminExists = Boolean(adminUser);
-  if (!adminExists) {
-    db.prepare(`INSERT INTO users (name, email, password, cardNumber, balance, status, role) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run('מנהל מערכת', ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_CARD_NUMBER, 0, 'active', 'admin');
+async function seedDatabase(db) {
+  const admin = await db.query('SELECT id, password FROM users WHERE email = ?', [ADMIN_EMAIL]);
+  const adminPasswordHash = isBcryptHash(ADMIN_PASSWORD) ? ADMIN_PASSWORD : await bcrypt.hash(ADMIN_PASSWORD, 12);
+  if (admin.rowCount === 0) {
+    await db.query('INSERT INTO users (name, email, password, cardnumber, balance, status, role) VALUES (?, ?, ?, ?, ?, ?, ?)', ['מנהל מערכת', ADMIN_EMAIL, adminPasswordHash, ADMIN_CARD_NUMBER, 0, 'active', 'admin']);
   } else {
-    db.prepare(`UPDATE users SET role = 'admin', cardNumber = ? WHERE email = ?`).run(ADMIN_CARD_NUMBER, ADMIN_EMAIL);
-    if (LEGACY_ADMIN_PASSWORDS.has(String(adminUser.password || ''))) {
-      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(ADMIN_PASSWORD, ADMIN_EMAIL);
+    await db.query("UPDATE users SET role = 'admin', cardnumber = ? WHERE email = ?", [ADMIN_CARD_NUMBER, ADMIN_EMAIL]);
+    const currentPassword = String(admin.rows[0].password || '');
+    if (!isBcryptHash(currentPassword) && (LEGACY_ADMIN_PASSWORDS.has(currentPassword) || currentPassword === ADMIN_PASSWORD)) {
+      await db.query('UPDATE users SET password = ? WHERE email = ?', [adminPasswordHash, ADMIN_EMAIL]);
     }
   }
 
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM users').get();
-  if (existing.count === 0) {
-    db.prepare(`
-      INSERT INTO users (name, email, password, cardNumber, balance, status, role)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run('נועה שגיא', 'noa@example.com', '123456', '4291 8830 1122 4457', 342, 'active', 'user');
-
-    // seed admin user
-    db.prepare(`
-      INSERT INTO users (name, email, password, cardNumber, balance, status, role)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run('מנהל מערכת', ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_CARD_NUMBER, 0, 'active', 'admin');
-  }
-
-  const cards = [
-    ['basic', 'ברכת הבית', 'כרטיס בסיסי', 'general', '₪19', 'לחודש', 'הטבות בסיסיות במאות עסקים', null],
-    ['beit-naaman-men', 'בית נאמן', 'בית נאמן לגברים', 'men', '₪49', 'לחודש', 'הטבות מותאמות לגברים', 'beit-naaman'],
-    ['beit-naaman-women', 'בית נאמן', 'בית נאמן לנשים', 'women', '₪49', 'לחודש', 'הטבות מותאמות לנשים', 'beit-naaman'],
-    ['ben-bait', 'בן בית', 'כרטיס תושבי חו"ל', 'overseas', '₪89', 'לחודש', 'הטבות ייחודיות לתושבי חו"ל', null],
-  ];
-  const insertCard = db.prepare(`
-    INSERT INTO cards (id, cardName, title, audience, price, period, description, parentCardId)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      cardName = excluded.cardName,
-      title = excluded.title,
-      audience = excluded.audience,
-      price = excluded.price,
-      period = excluded.period,
-      description = excluded.description,
-      parentCardId = excluded.parentCardId
-  `);
-  for (const card of cards) {
-    insertCard.run(...card);
-  }
+  const cards = [['basic', 'ברכת הבית', 'כרטיס בסיסי', 'general', '₪19', 'לחודש', 'הטבות בסיסיות במאות עסקים', null], ['beit-naaman-men', 'בית נאמן', 'בית נאמן לגברים', 'men', '₪49', 'לחודש', 'הטבות מותאמות לגברים', 'beit-naaman'], ['beit-naaman-women', 'בית נאמן', 'בית נאמן לנשים', 'women', '₪49', 'לחודש', 'הטבות מותאמות לנשים', 'beit-naaman'], ['ben-bait', 'בן בית', 'כרטיס תושבי חו"ל', 'overseas', '₪89', 'לחודש', 'הטבות ייחודיות לתושבי חו"ל', null]];
+  for (const card of cards) await db.query('INSERT INTO cards (id, cardname, title, audience, price, period, description, parentcardid) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET cardname = EXCLUDED.cardname, title = EXCLUDED.title, audience = EXCLUDED.audience, price = EXCLUDED.price, period = EXCLUDED.period, description = EXCLUDED.description, parentcardid = EXCLUDED.parentcardid', card);
 
   const menCategories = new Set(['ביגוד גברים', 'ביגוד חסידי', 'כובעים', 'רכבים וטיסות', 'ארבעת המינים', 'תשמישי קדושה', 'ספרים', 'ביטוחים', 'סלולר', 'אלקטרוניקה ותאורה', 'חשמל']);
   const womenCategories = new Set(['ביגוד נשים', 'תכשיטים ושעונים', 'בשמים', 'אופנה', 'ריהוט ומזרונים']);
   const sharedCategories = new Set(['כללי', 'מזון', 'אוכל ומסעדנות', 'אופטיקה', 'נעליים', 'בגדי ילדים', 'פנאי ותיירות', 'כלי כתיבה וצעצועים', 'אחר', 'מצעים וכלי בית']);
-  const insertBenefit = db.prepare(`
-    INSERT INTO benefits (id, businessName, category, region, perk, benefitText, logo, detailsJson)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      businessName = excluded.businessName,
-      category = excluded.category,
-      region = excluded.region,
-      perk = excluded.perk,
-      benefitText = excluded.benefitText,
-      logo = excluded.logo,
-      detailsJson = excluded.detailsJson
-  `);
-  const insertCardBenefit = db.prepare('INSERT OR IGNORE INTO card_benefits (cardId, benefitId) VALUES (?, ?)');
   for (const business of BENEFITS_BUSINESSES) {
-    insertBenefit.run(
-      business.id,
-      business.name,
-      business.cat || '',
-      business.region || '',
-      business.perk || '',
-      business.benefitText || '',
-      business.logo || '',
-      JSON.stringify(business)
-    );
-    insertCardBenefit.run('basic', business.id);
-    if (menCategories.has(business.cat) || sharedCategories.has(business.cat)) {
-      insertCardBenefit.run('beit-naaman-men', business.id);
-    }
-    if (womenCategories.has(business.cat) || sharedCategories.has(business.cat)) {
-      insertCardBenefit.run('beit-naaman-women', business.id);
-    }
+    await db.query('INSERT INTO benefits (id, businessname, category, region, perk, benefittext, logo, detailsjson) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET businessname = EXCLUDED.businessname, category = EXCLUDED.category, region = EXCLUDED.region, perk = EXCLUDED.perk, benefittext = EXCLUDED.benefittext, logo = EXCLUDED.logo, detailsjson = EXCLUDED.detailsjson', [business.id, business.name, business.cat || '', business.region || '', business.perk || '', business.benefitText || '', business.logo || '', JSON.stringify(business)]);
+    await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['basic', business.id]);
+    if (menCategories.has(business.cat) || sharedCategories.has(business.cat)) await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['beit-naaman-men', business.id]);
+    if (womenCategories.has(business.cat) || sharedCategories.has(business.cat)) await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['beit-naaman-women', business.id]);
   }
+  await db.query("INSERT INTO admin_settings (key, value) VALUES ('votingOpen', '1') ON CONFLICT (key) DO NOTHING");
+}
 
-  const votingWindow = db.prepare('SELECT 1 FROM admin_settings WHERE key = ?').get('votingOpen');
-  if (!votingWindow) {
-    db.prepare('INSERT INTO admin_settings (key, value) VALUES (?, ?)').run('votingOpen', '1');
-  }
+let databasePromise;
 
-  const bannerCount = db.prepare('SELECT COUNT(*) AS count FROM banners').get();
-  if (bannerCount.count === 0) {
-    db.prepare('INSERT INTO banners (title, placement, imagePath, status) VALUES (?, ?, ?, ?)').run('באנר חזרה לבית הספר', 'עמוד הבית', '', 'active');
-    db.prepare('INSERT INTO banners (title, placement, imagePath, status) VALUES (?, ?, ?, ?)').run('קמפיין עסקים חדשים', 'עמוד הטבות', '', 'draft');
-  }
-
-  const txCount = db.prepare('SELECT COUNT(*) AS count FROM transactions').get();
-  if (txCount.count === 0) {
-    const seedTransactions = [
-      ['noa@example.com', 'פיצה פון', 'אוכל ומסעדנות', 'גוש דן', 186],
-      ['noa@example.com', 'מיני ישראל', 'פנאי ותיירות', 'ירושלים והסביבה', 95],
-      ['h346566@gmail.com', 'חנות מצעים וכלי בית - חלום שלי', 'בית וגינה', 'גוש דן', 420],
-      ['yb343@gmail.com', 'רפטינג נהר הירדן', 'פנאי ותיירות', 'חיפה והצפון', 330],
-      ['p0554014248@gmail.com', 'קונדיטוריית קצבורג', 'אוכל ומסעדנות', 'ירושלים והסביבה', 270],
-      ['admin@hayitron.co.il', 'ג׳אסט מיט', 'אוכל ומסעדנות', 'גוש דן', 155],
-    ];
-    const insertTransaction = db.prepare('INSERT INTO transactions (userEmail, businessName, category, region, amount) VALUES (?, ?, ?, ?, ?)');
-    for (const transaction of seedTransactions) {
-      insertTransaction.run(...transaction);
-    }
-  }
-
-  const postCount = db.prepare('SELECT COUNT(*) AS count FROM community_posts').get();
-  if (postCount.count === 0) {
-    const insertPost = db.prepare('INSERT INTO community_posts (author, text, status) VALUES (?, ?, ?)');
-    insertPost.run('מיכל א.', 'מישהו יכול להמליץ על מוצר לחודש הבא? הייתי שמחה לראות מכונת כביסה בקבוצת הרכישה הבאה.', 'visible');
-    insertPost.run('אורי ב.', 'קניתי את המקרר מקבוצת הרכישה הקודמת — שירות מעולה וההנחה הייתה משמעותית. ממליץ בחום!', 'visible');
-    insertPost.run('דנה כ.', 'האם אפשר להוסיף למועדון גם בתי עסק לטיפוח חיות מחמד? יש לי כמה המלצות טובות באזור השרון.', 'visible');
-  }
-
-  const surveyCount = db.prepare('SELECT COUNT(*) AS count FROM surveys').get();
-  if (surveyCount.count === 0) {
-    const surveyResult = db.prepare('INSERT INTO surveys (title, status) VALUES (?, ?)').run('שביעות רצון מחוויית המועדון', 'active');
-    const surveyId = Number(surveyResult.lastInsertRowid);
-    const insertAnswer = db.prepare('INSERT INTO survey_answers (surveyId, label, count) VALUES (?, ?, ?)');
-    insertAnswer.run(surveyId, 'מרוצה מאוד', 61);
-    insertAnswer.run(surveyId, 'מרוצה', 29);
-    insertAnswer.run(surveyId, 'ניטרלי', 7);
-    insertAnswer.run(surveyId, 'טעון שיפור', 3);
-  }
-
-  const groupCount = db.prepare('SELECT COUNT(*) AS count FROM purchase_groups').get();
-  if (groupCount.count === 0) {
-    const insertGroup = db.prepare('INSERT INTO purchase_groups (title, category, region, supplier, closesAt, inventory, targetPrice, participants, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    insertGroup.run('מכונת כביסה משפחתית', 'בית וגינה', 'גוש דן', 'Electro Sale', '2026-09-01', 60, 1890, 42, 'open');
-    insertGroup.run('טוסטר אובן מקצועי', 'בית וגינה', 'ירושלים והסביבה', 'Kitchen Pro', '2026-08-20', 25, 690, 18, 'planning');
-    insertGroup.run('חבילת ציוד חזרה לבית ספר', 'חינוך', 'כל הארץ', 'Edu Market', '2026-08-15', 120, 240, 86, 'closed');
-  }
-
+export async function initializeDatabase(connectionString) {
+  const db = createDatabase(connectionString);
+  await executeSchema(db);
+  await seedDatabase(db);
   return db;
 }
 
-const database = initializeDatabase();
-
 export function getDatabase() {
-  return database;
+  if (!databasePromise) databasePromise = initializeDatabase();
+  return databasePromise;
 }
 
-export function closeDatabase() {
-  database.close();
+export async function closeDatabase() {
+  if (databasePromise) await (await databasePromise).close();
 }

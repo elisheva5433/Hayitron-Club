@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getCardBenefits } from '../services/api.js';
+import { createCardOrder, getCardBenefits } from '../services/api.js';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 const cardTypes = [
   {
@@ -20,6 +21,27 @@ const cardTypes = [
     perks: ['הטבות ייחודיות לתושבי חו"ל', 'דיסקונטים במאות עסקים', 'תמיכה עדיפה'],
   },
 ];
+
+const pickupPoints = [
+  'ירושלים — רחוב המלך ג׳ורג׳ 12',
+  'בני ברק — רבי עקיבא 45',
+  'בית שמש — שדרות נהר הירדן 8',
+  'מודיעין עילית — אבני נזר 16',
+];
+
+const emptyOrderForm = {
+  purchaserName: '',
+  purchaserPhone: '',
+  purchaserEmail: '',
+  holderName: '',
+  holderIdNumber: '',
+  holderAddress: '',
+  holderPhone: '',
+  holderEmail: '',
+  holderCardName: '',
+  deliveryMethod: 'pickup',
+  pickupPoint: '',
+};
 
 function CardVisual({ tone, cardName }) {
   const lastDigits = { basic: '7790', vip: '4457', family: '2201', benbait: '3614' }[tone];
@@ -63,8 +85,25 @@ function CardVisual({ tone, cardName }) {
   );
 }
 
+function BenefitLogo({ benefit }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const fallbackLabel = String(benefit.name || '').trim().slice(0, 2) || 'לוגו';
+
+  return (
+    <div className="card-benefit-logo" aria-hidden="true">
+      {benefit.logo && !logoFailed ? (
+        <img src={benefit.logo} alt="" onError={() => setLogoFailed(true)} />
+      ) : (
+        <span>{fallbackLabel}</span>
+      )}
+    </div>
+  );
+}
+
 function CardsPage() {
-  const [chosen, setChosen] = useState(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [chosen, setChosen] = useState(location.state?.chosen || null);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -73,7 +112,7 @@ function CardsPage() {
   const [benefitsLoading, setBenefitsLoading] = useState(false);
   const [benefitsError, setBenefitsError] = useState('');
   const [vipAudience, setVipAudience] = useState('men');
-  const [form, setForm] = useState({ name: '', idNumber: '', address: '', email: '', phone: '', cardName: '' });
+  const [form, setForm] = useState(location.state?.form || emptyOrderForm);
   const nameInputRef = useRef(null);
 
   useEffect(() => {
@@ -81,7 +120,7 @@ function CardsPage() {
       document.getElementById('purchase-flow')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       window.setTimeout(() => nameInputRef.current?.focus(), 450);
     }
-  }, [chosen]);
+  }, [chosen, submitted]);
 
   function handleChange(e) {
     setForm(f => ({ ...f, [e.target.name]: e.target.value }));
@@ -120,14 +159,15 @@ function CardsPage() {
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, cardId: selectedCardId }),
+      const card = cardTypes.find((item) => item.id === (chosen?.startsWith('vip-') ? 'vip' : chosen));
+      const data = await createCardOrder({
+        ...form,
+        cardId: selectedCardId,
+        cardTitle: selectedCardTitle,
+        cardPrice: Number(card?.price.replace(/[^\d.]/g, '') || 0),
+        shippingFee: form.deliveryMethod === 'home_delivery' ? 25 : 0,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'שגיאה בהרשמה');
-      setSubmitted(true);
+      navigate(`/checkout/${data.order.id}`, { state: { order: data.order } });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -187,8 +227,8 @@ function CardsPage() {
               <p>להזמנה מרוכזת של כרטיסי מועדון, נשמח לעמוד לרשותכם.</p>
             </div>
             <div className="bulk-order-actions">
-              <a href="mailto:halev@gmail.com">halev@gmail.com</a>
-              <a href="https://wa.me/972555555555" target="_blank" rel="noreferrer">WhatsApp: 055-555-5555</a>
+              <a href="mailto:contact.jewishheart@gmail.com">contact.jewishheart@gmail.com</a>
+              <a href="https://wa.me/972507216745" target="_blank" rel="noreferrer">WhatsApp: 0507216745</a>
             </div>
           </aside>
         </div>
@@ -201,25 +241,48 @@ function CardsPage() {
               הצטרפות — {selectedCardTitle}
             </h3>
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div><label className="label">שם מלא</label><input ref={nameInputRef} className="field" name="name" required placeholder="ישראל ישראלי" value={form.name} onChange={handleChange} /></div>
-              <div><label className="label">תעודת זהות</label><input className="field" name="idNumber" required placeholder="000000000" value={form.idNumber} onChange={handleChange} /></div>
-              <div><label className="label">כתובת מגורים</label><input className="field" name="address" required placeholder="רחוב, מספר, עיר" value={form.address} onChange={handleChange} /></div>
-              <div><label className="label">אימייל</label><input className="field" name="email" type="email" required placeholder="mail@example.com" value={form.email} onChange={handleChange} /></div>
-              <div><label className="label">טלפון נייד</label><input className="field" name="phone" type="tel" required placeholder="050-0000000" value={form.phone} onChange={handleChange} /></div>
-              <div><label className="label">השם שיונפק על הכרטיס</label><input className="field" name="cardName" required placeholder="כפי שיופיע על הכרטיס הפיזי" value={form.cardName} onChange={handleChange} /></div>
+              <h4 style={{ margin: 0 }}>פרטי מזמין הכרטיס</h4>
+              <div><label className="label">שם המזמין</label><input ref={nameInputRef} className="field" name="purchaserName" required placeholder="ישראל ישראלי" value={form.purchaserName} onChange={handleChange} /></div>
+              <div><label className="label">טלפון המזמין</label><input className="field" name="purchaserPhone" type="tel" required placeholder="050-0000000" value={form.purchaserPhone} onChange={handleChange} /></div>
+              <div><label className="label">מייל המזמין</label><input className="field" name="purchaserEmail" type="email" required placeholder="mail@example.com" value={form.purchaserEmail} onChange={handleChange} /></div>
+              <h4 style={{ margin: '0.75rem 0 0' }}>פרטי בעל הכרטיס</h4>
+              <div><label className="label">שם מלא</label><input className="field" name="holderName" required placeholder="ישראל ישראלי" value={form.holderName} onChange={handleChange} /></div>
+              <div><label className="label">תעודת זהות</label><input className="field" name="holderIdNumber" required placeholder="000000000" value={form.holderIdNumber} onChange={handleChange} /></div>
+              <div><label className="label">כתובת מגורים</label><input className="field" name="holderAddress" required placeholder="רחוב, מספר, עיר" value={form.holderAddress} onChange={handleChange} /></div>
+              <div><label className="label">טלפון נייד</label><input className="field" name="holderPhone" type="tel" required placeholder="050-0000000" value={form.holderPhone} onChange={handleChange} /></div>
+              <div><label className="label">מייל</label><input className="field" name="holderEmail" type="email" required placeholder="mail@example.com" value={form.holderEmail} onChange={handleChange} /></div>
+              <div><label className="label">השם שיונפק על הכרטיס</label><input className="field" name="holderCardName" required placeholder="כפי שיופיע על הכרטיס הפיזי" value={form.holderCardName} onChange={handleChange} /></div>
+              <h4 style={{ margin: '0.75rem 0 0' }}>קבלת הכרטיס</h4>
+              <p className="delivery-hint">בחרו איך תרצו לקבל את הכרטיס הפיזי.</p>
+              <div className="delivery-options">
+                <label className={`delivery-option ${form.deliveryMethod === 'home_delivery' ? 'selected' : ''}`}>
+                  <input type="radio" name="deliveryMethod" value="home_delivery" checked={form.deliveryMethod === 'home_delivery'} onChange={handleChange} />
+                  <span className="delivery-option-icon" aria-hidden="true">⌂</span>
+                  <span><strong>משלוח עד הבית</strong><small>הכרטיס יישלח לכתובת בעל הכרטיס</small></span>
+                  <b>+ ₪25</b>
+                  <span className="delivery-check" aria-hidden="true">✓</span>
+                </label>
+                <label className={`delivery-option ${form.deliveryMethod === 'pickup' ? 'selected' : ''}`}>
+                  <input type="radio" name="deliveryMethod" value="pickup" checked={form.deliveryMethod === 'pickup'} onChange={handleChange} />
+                  <span className="delivery-option-icon" aria-hidden="true">⌖</span>
+                  <span><strong>איסוף מנקודת חלוקה</strong><small>בחירה מתוך נקודות החלוקה שלנו</small></span>
+                  <b>ללא עלות</b>
+                  <span className="delivery-check" aria-hidden="true">✓</span>
+                </label>
+              </div>
+              {form.deliveryMethod === 'pickup' && (
+                <div>
+                  <label className="label" htmlFor="pickup-point">בחירת נקודת חלוקה</label>
+                  <select id="pickup-point" className="field delivery-select" name="pickupPoint" required value={form.pickupPoint} onChange={handleChange}>
+                    <option value="">בחרו נקודה</option>
+                    {pickupPoints.map((point) => <option key={point} value={point}>{point}</option>)}
+                  </select>
+                  <small className="field-help">הנקודות המוצגות הן הדגמה זמנית. הן יוחלפו בנקודות האמיתיות לפני ההשקה.</small>
+                </div>
+              )}
               {error && <p style={{ color: 'var(--coral)', margin: 0 }}>{error}</p>}
-              <button className="btn-primary" type="submit" disabled={loading}>{loading ? 'שולח...' : 'אישור והצטרפות'}</button>
+              <button className="btn-primary" type="submit" disabled={loading}>{loading ? 'מכין תשלום...' : 'אישור ותשלום'}</button>
             </form>
-          </div>
-        </section>
-      )}
-
-      {submitted && (
-        <section style={{ background: 'var(--paper-dim)', padding: '3.5rem 0' }}>
-          <div className="container" style={{ maxWidth: '520px', textAlign: 'center' }}>
-            <div style={{ fontSize: '3rem', marginBottom: '0.75rem' }}>✅</div>
-            <h3 className="font-display">ברוכים הבאים למועדון!</h3>
-            <p style={{ color: 'var(--ink-soft)' }}>פרטי ההצטרפות נשמרו בהצלחה.</p>
           </div>
         </section>
       )}
@@ -244,7 +307,15 @@ function CardsPage() {
             {benefitsError ? <p style={{ color: 'var(--coral)' }}>{benefitsError}</p> : null}
             {!benefitsLoading && !benefitsError ? (
               <div className="card-benefits-list">
-                {benefits.map((benefit) => <div key={benefit.id}><strong>{benefit.name}</strong><span>{benefit.perk || benefit.benefitText}</span></div>)}
+                {benefits.map((benefit) => (
+                  <div key={benefit.id} className="card-benefit-item">
+                    <BenefitLogo benefit={benefit} />
+                    <div className="card-benefit-copy">
+                      <strong>{benefit.name}</strong>
+                      <span>{benefit.perk || benefit.benefitText}</span>
+                    </div>
+                  </div>
+                ))}
                 {benefits.length === 0 ? <p>הטבות למסלול זה יפורסמו בקרוב.</p> : null}
               </div>
             ) : null}

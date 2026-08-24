@@ -12,13 +12,13 @@ async function request(path, options = {}) {
   return data;
 }
 
-function adminRequest(path, email, options = {}) {
+function adminRequest(path, options = {}) {
+  const token = localStorage.getItem('admin_token') || '';
   return request(path, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: 'demo-jwt-token',
-      'x-user-email': email,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
   });
@@ -38,6 +38,34 @@ export async function registerUser({ name, email, password, cardNumber, cardId, 
   });
 }
 
+export async function createCardOrder(payload) {
+  return request('/api/card-orders', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function payCardOrder(orderId) {
+  return request(`/api/card-orders/${orderId}/pay`, {
+    method: 'POST',
+    body: JSON.stringify({ paymentReference: `demo-${Date.now()}` }),
+  });
+}
+
+export async function submitBusinessJoin(payload) {
+  return request('/api/business-join', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitContact(payload) {
+  return request('/api/contact', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function getCards() {
   return request('/api/cards', { method: 'GET' });
 }
@@ -53,6 +81,10 @@ export async function topupBalance(email, amount) {
   });
 }
 
+export async function getTransactions(email) {
+  return request(`/api/transactions?email=${encodeURIComponent(email)}`, { method: 'GET' });
+}
+
 export async function getVotes(userEmail) {
   const query = userEmail ? `?userEmail=${encodeURIComponent(userEmail)}` : '';
   return request(`/api/votes${query}`, { method: 'GET' });
@@ -65,77 +97,81 @@ export async function castVote({ optionId, userEmail }) {
   });
 }
 
-export async function getAdminSummary(email) {
-  return adminRequest('/api/admin/summary', email, { method: 'GET' });
+export async function getAdminSummary() {
+  return adminRequest('/api/admin/summary', { method: 'GET' });
 }
 
-export async function getAdminAuditLogs(email, limit = 50) {
-  return adminRequest(`/api/admin/audit-logs?limit=${encodeURIComponent(limit)}`, email, { method: 'GET' });
+export async function getAdminAuditLogs(limit = 50) {
+  return adminRequest(`/api/admin/audit-logs?limit=${encodeURIComponent(limit)}`, { method: 'GET' });
 }
 
-export async function getAdminUsers(email) {
-  return adminRequest('/api/admin/users', email, { method: 'GET' });
+export async function getAdminUsers() {
+  return adminRequest('/api/admin/users', { method: 'GET' });
 }
 
-export async function updateAdminUser(email, userId, payload) {
-  return adminRequest(`/api/admin/users/${userId}`, email, {
+export async function getAdminCardOrders() {
+  return adminRequest('/api/admin/card-orders', { method: 'GET' });
+}
+
+export async function updateAdminUser(userId, payload) {
+  return adminRequest(`/api/admin/users/${userId}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function updateVotingWindow(email, votingOpen) {
-  return adminRequest('/api/admin/voting-window', email, {
+export async function updateVotingWindow(votingOpen) {
+  return adminRequest('/api/admin/voting-window', {
     method: 'PATCH',
     body: JSON.stringify({ votingOpen }),
   });
 }
 
-export async function createBanner(email, payload) {
-  return adminRequest('/api/admin/banners', email, {
+export async function createBanner(payload) {
+  return adminRequest('/api/admin/banners', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export async function updateBanner(email, bannerId, payload) {
-  return adminRequest(`/api/admin/banners/${bannerId}`, email, {
+export async function updateBanner(bannerId, payload) {
+  return adminRequest(`/api/admin/banners/${bannerId}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function createBroadcast(email, payload) {
-  return adminRequest('/api/admin/broadcasts', email, {
+export async function createBroadcast(payload) {
+  return adminRequest('/api/admin/broadcasts', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export async function getPurchaseGroups(email) {
-  return adminRequest('/api/admin/purchase-groups', email, { method: 'GET' });
+export async function getPurchaseGroups() {
+  return adminRequest('/api/admin/purchase-groups', { method: 'GET' });
 }
 
-export async function createPurchaseGroup(email, payload) {
-  return adminRequest('/api/admin/purchase-groups', email, {
+export async function createPurchaseGroup(payload) {
+  return adminRequest('/api/admin/purchase-groups', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export async function updatePurchaseGroup(email, groupId, payload) {
-  return adminRequest(`/api/admin/purchase-groups/${groupId}`, email, {
+export async function updatePurchaseGroup(groupId, payload) {
+  return adminRequest(`/api/admin/purchase-groups/${groupId}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
-export async function getAdminPosts(email) {
-  return adminRequest('/api/admin/posts', email, { method: 'GET' });
+export async function getAdminPosts() {
+  return adminRequest('/api/admin/posts', { method: 'GET' });
 }
 
-export async function updateAdminPost(email, postId, payload) {
-  return adminRequest(`/api/admin/posts/${postId}`, email, {
+export async function updateAdminPost(postId, payload) {
+  return adminRequest(`/api/admin/posts/${postId}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });

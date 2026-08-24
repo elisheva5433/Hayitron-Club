@@ -135,7 +135,7 @@ export default function AiChat() {
             <a href="mailto:info@halvhayehudi.co.il" style={{ fontSize: '0.75rem', color: 'var(--ink-soft)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
               <span>✉</span> info@halvhayehudi.co.il
             </a>
-            <a href="https://wa.me/9720500000000" target="_blank" rel="noreferrer" style={{ fontSize: '0.75rem', color: 'var(--teal)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+            <a href="https://wa.me/972507216745" target="_blank" rel="noreferrer" style={{ fontSize: '0.75rem', color: 'var(--teal)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
               <span>💬</span> WhatsApp
             </a>
           </div>

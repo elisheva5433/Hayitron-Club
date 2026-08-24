@@ -1,19 +1,14 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 
-const TRANSACTIONS = [
-  { date: '22.07.2026', biz: 'מסעדת הבית של אמא', amount: '-₪186' },
-  { date: '18.07.2026', biz: 'טעינת כרטיס', amount: '+₪300' },
-  { date: '11.07.2026', biz: 'קליניקת שיניים לבן', amount: '-₪240' },
-  { date: '02.07.2026', biz: 'בוטיק אורבן קלוז', amount: '-₪95' },
-  { date: '28.06.2026', biz: 'טעינת כרטיס', amount: '+₪500' },
-];
-
 function PersonalPage() {
-  const { member, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout } = useAuth();
+  const { member, transactions, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout } = useAuth();
   const [formMode, setFormMode] = useState('login');
   const [amount, setAmount] = useState('');
   const [showTopup, setShowTopup] = useState(false);
+  function showStatusMessage(message) {
+    setStatusMessage(message);
+  }
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -21,7 +16,7 @@ function PersonalPage() {
     try {
       await login(form.cardNumber.value.trim());
     } catch (error) {
-      setStatusMessage(error.message);
+      showStatusMessage(error.message);
     }
   }
 
@@ -63,16 +58,15 @@ function PersonalPage() {
 
       <section className="section-pad" style={{ paddingTop: '2.5rem' }}>
         <div className="container">
-          {statusMessage ? (
-            <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '10px', background: 'rgba(47,111,98,0.1)', color: 'var(--teal)', fontWeight: 600 }}>
-              {statusMessage}
-            </div>
-          ) : null}
-
           {!isAuthenticated ? (
             <div style={{ maxWidth: '440px', margin: '0 auto' }}>
               <div className="card card-body">
                 <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1.25rem', fontSize: '1.2rem' }}>התחברות לאזור האישי</h3>
+                {statusMessage ? (
+                  <div role="alert" style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '10px', background: 'rgba(201,79,72,0.1)', color: 'var(--coral)', fontWeight: 600 }}>
+                    {statusMessage}
+                  </div>
+                ) : null}
                 <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                   <div><label className="label">מספר כרטיס</label><input className="field" name="cardNumber" inputMode="numeric" autoComplete="cc-number" placeholder="0000 0000 0000 0000" required /></div>
                   <button className="btn-teal" type="submit">כניסה לאזור האישי</button>
@@ -121,17 +115,22 @@ function PersonalPage() {
               <div>
                 <h3 className="font-display" style={{ marginBottom: '1rem', fontSize: '1.2rem' }}>פעולות אחרונות</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  {TRANSACTIONS.map((t, i) => (
-                    <div key={i} className="tile" style={{ padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  {transactions.map((transaction) => {
+                    const amount = Number(transaction.amount || 0);
+                    const date = new Date(`${transaction.createdAt}Z`).toLocaleDateString('he-IL');
+                    return (
+                    <div key={transaction.id} className="tile" style={{ padding: '0.85rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{t.biz}</div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{t.date}</div>
+                        <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{transaction.businessName}</div>
+                        <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{date}</div>
                       </div>
-                      <span className="font-num" style={{ fontWeight: 700, color: t.amount.startsWith('+') ? 'var(--teal)' : 'var(--coral)' }}>
-                        {t.amount}
+                      <span className="font-num" style={{ fontWeight: 700, color: amount >= 0 ? 'var(--teal)' : 'var(--coral)' }}>
+                        {amount >= 0 ? '+' : ''}₪{Math.abs(amount)}
                       </span>
                     </div>
-                  ))}
+                    );
+                  })}
+                  {transactions.length === 0 ? <p style={{ color: 'var(--ink-soft)' }}>עדיין אין פעולות להצגה.</p> : null}
                 </div>
               </div>
             </div>

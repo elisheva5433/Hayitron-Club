@@ -8,6 +8,7 @@ import {
   getAdminSummary,
   getAuditLogs,
   getAllUsers,
+  getCardOrders,
   getBanners,
   getBroadcastRecipients,
   getCommunityPosts,
@@ -21,23 +22,27 @@ import {
 } from '../services/userService.js';
 import { sendBulkBroadcast } from '../services/emailService.js';
 
-export function adminSummaryController(req, res) {
-  res.json(getAdminSummary());
+export async function adminSummaryController(req, res) {
+  res.json(await getAdminSummary());
 }
 
-export function adminUsersController(req, res) {
-  res.json({ users: getAllUsers() });
+export async function adminUsersController(req, res) {
+  res.json({ users: await getAllUsers() });
 }
 
-export function updateAdminUserController(req, res) {
+export async function adminCardOrdersController(req, res) {
+  res.json({ orders: await getCardOrders() });
+}
+
+export async function updateAdminUserController(req, res) {
   try {
     const { userId } = req.params;
     const { status, creditAmount } = req.body;
 
     if (typeof creditAmount === 'number') {
-      const user = creditUser(Number(userId), creditAmount);
-      createAuditLog({
-        actorEmail: req.headers['x-user-email'],
+      const user = await creditUser(Number(userId), creditAmount);
+      await createAuditLog({
+        actorEmail: req.adminUser.email,
         action: 'USER_CREDIT',
         entityType: 'user',
         entityId: userId,
@@ -47,9 +52,9 @@ export function updateAdminUserController(req, res) {
     }
 
     if (status) {
-      const user = updateUserStatus(Number(userId), status);
-      createAuditLog({
-        actorEmail: req.headers['x-user-email'],
+      const user = await updateUserStatus(Number(userId), status);
+      await createAuditLog({
+        actorEmail: req.adminUser.email,
         action: 'USER_STATUS_UPDATE',
         entityType: 'user',
         entityId: userId,
@@ -64,11 +69,11 @@ export function updateAdminUserController(req, res) {
   }
 }
 
-export function updateVotingWindowController(req, res) {
+export async function updateVotingWindowController(req, res) {
   const { votingOpen } = req.body;
-  const result = setVotingWindow(Boolean(votingOpen));
-  createAuditLog({
-    actorEmail: req.headers['x-user-email'],
+  const result = await setVotingWindow(Boolean(votingOpen));
+  await createAuditLog({
+    actorEmail: req.adminUser.email,
     action: 'VOTING_WINDOW_UPDATE',
     entityType: 'admin_settings',
     entityId: 'votingOpen',
@@ -77,15 +82,15 @@ export function updateVotingWindowController(req, res) {
   res.json(result);
 }
 
-export function bannersController(req, res) {
-  res.json({ banners: getBanners() });
+export async function bannersController(req, res) {
+  res.json({ banners: await getBanners() });
 }
 
-export function createBannerController(req, res) {
+export async function createBannerController(req, res) {
   try {
-    const banner = createBanner(req.body);
-    createAuditLog({
-      actorEmail: req.headers['x-user-email'],
+    const banner = await createBanner(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
       action: 'BANNER_CREATE',
       entityType: 'banner',
       entityId: banner.id,
@@ -97,12 +102,12 @@ export function createBannerController(req, res) {
   }
 }
 
-export function updateBannerController(req, res) {
+export async function updateBannerController(req, res) {
   try {
     const { bannerId } = req.params;
-    const banner = updateBannerStatus(Number(bannerId), req.body.status);
-    createAuditLog({
-      actorEmail: req.headers['x-user-email'],
+    const banner = await updateBannerStatus(Number(bannerId), req.body.status);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
       action: 'BANNER_STATUS_UPDATE',
       entityType: 'banner',
       entityId: bannerId,
@@ -117,16 +122,16 @@ export function updateBannerController(req, res) {
 export function createBroadcastController(req, res) {
   Promise.resolve()
     .then(async () => {
-      const message = createBroadcast(req.body);
-      const recipients = getBroadcastRecipients();
+      const message = await createBroadcast(req.body);
+      const recipients = await getBroadcastRecipients();
       const { accepted, invalid } = sanitizeBroadcastRecipients(recipients);
       const delivery = await sendBulkBroadcast({
         recipients: accepted,
         subject: req.body.subject,
         body: req.body.body,
       });
-      createAuditLog({
-        actorEmail: req.headers['x-user-email'],
+      await createAuditLog({
+        actorEmail: req.adminUser.email,
         action: 'BROADCAST_SEND',
         entityType: 'broadcast',
         entityId: message.id,
@@ -152,16 +157,16 @@ export function createBroadcastController(req, res) {
     });
 }
 
-export function adminPostsController(req, res) {
-  res.json({ posts: getCommunityPosts() });
+export async function adminPostsController(req, res) {
+  res.json({ posts: await getCommunityPosts() });
 }
 
-export function updateAdminPostController(req, res) {
+export async function updateAdminPostController(req, res) {
   try {
     const { postId } = req.params;
-    const post = updateCommunityPostStatus(Number(postId), req.body.status);
-    createAuditLog({
-      actorEmail: req.headers['x-user-email'],
+    const post = await updateCommunityPostStatus(Number(postId), req.body.status);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
       action: 'POST_STATUS_UPDATE',
       entityType: 'community_post',
       entityId: postId,
@@ -173,24 +178,24 @@ export function updateAdminPostController(req, res) {
   }
 }
 
-export function createCommunityPostController(req, res) {
+export async function createCommunityPostController(req, res) {
   try {
-    const post = createCommunityPost(req.body);
+    const post = await createCommunityPost(req.body);
     res.status(201).json({ post });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת פוסט' });
   }
 }
 
-export function purchaseGroupsController(req, res) {
-  res.json({ groups: getPurchaseGroups() });
+export async function purchaseGroupsController(req, res) {
+  res.json({ groups: await getPurchaseGroups() });
 }
 
-export function createPurchaseGroupController(req, res) {
+export async function createPurchaseGroupController(req, res) {
   try {
-    const group = createPurchaseGroup(req.body);
-    createAuditLog({
-      actorEmail: req.headers['x-user-email'],
+    const group = await createPurchaseGroup(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
       action: 'PURCHASE_GROUP_CREATE',
       entityType: 'purchase_group',
       entityId: group.id,
@@ -207,12 +212,12 @@ export function createPurchaseGroupController(req, res) {
   }
 }
 
-export function updatePurchaseGroupController(req, res) {
+export async function updatePurchaseGroupController(req, res) {
   try {
     const { groupId } = req.params;
-    const group = updatePurchaseGroup(Number(groupId), req.body);
-    createAuditLog({
-      actorEmail: req.headers['x-user-email'],
+    const group = await updatePurchaseGroup(Number(groupId), req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
       action: 'PURCHASE_GROUP_UPDATE',
       entityType: 'purchase_group',
       entityId: groupId,
@@ -224,7 +229,7 @@ export function updatePurchaseGroupController(req, res) {
   }
 }
 
-export function auditLogsController(req, res) {
+export async function auditLogsController(req, res) {
   const limit = req.query.limit;
-  res.json({ logs: getAuditLogs(limit) });
+  res.json({ logs: await getAuditLogs(limit) });
 }

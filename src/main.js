@@ -164,7 +164,7 @@ function App() {
     React.createElement('footer', { className: 'site-footer' }, React.createElement('div', { className: 'container footer-inner' },
       React.createElement('div', null, React.createElement('h3', null, 'מועדון היתרון'), React.createElement('p', null, 'פלטפורמה דיגיטלית להטבות, כרטיסי חבר וקהילה.')),
       React.createElement('div', null, React.createElement('h4', null, 'למה זה טוב?'), React.createElement('ul', null, React.createElement('li', null, 'גישה מהירה להטבות'), React.createElement('li', null, 'ניהול כרטיסים במקום אחד'), React.createElement('li', null, 'שיתוף פעולה עם עסקים'))),
-      React.createElement('div', null, React.createElement('h4', null, 'יצירת קשר'), React.createElement('p', null, '03-1234567', React.createElement('br', null), 'support@hayitron.co.il'))
+      React.createElement('div', null, React.createElement('h4', null, 'יצירת קשר'), React.createElement('p', null, 'וואצאפ: 0507216745', React.createElement('br', null), 'contact.jewishheart@gmail.com'))
     ))
   );
 }

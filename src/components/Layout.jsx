@@ -1,9 +1,7 @@
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import AiChat from './AiChat';
 
 function Layout() {
-  const { isAuthenticated, isAdmin } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const showBack = pathname !== '/';
@@ -20,8 +18,8 @@ function Layout() {
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/">בית</NavLink>
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/cards">הכרטיסים</NavLink>
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/benefits">הטבות</NavLink>
+            <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/business-join">הצטרפות לעסקים</NavLink>
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/community">קהילה</NavLink>
-            {isAdmin && <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/admin">ניהול</NavLink>}
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/personal">אזור אישי</NavLink>
           </nav>
         </div>
@@ -61,16 +59,16 @@ function Layout() {
           <div>
             <div className="eyebrow" style={{ color: 'var(--gold-soft)', marginBottom: '0.75rem' }}>מידע</div>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <li><NavLink to="/cards" style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>הצטרפות עסקים</NavLink></li>
-              <li><span style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>שאלות ותשובות</span></li>
-              <li><span style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>צור קשר</span></li>
+              <li><NavLink to="/business-join" style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>הצטרפות עסקים</NavLink></li>
+              <li><NavLink to="/faq" style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>שאלות ותשובות</NavLink></li>
+              <li><NavLink to="/contact" style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)' }}>צור קשר</NavLink></li>
             </ul>
           </div>
           <div>
             <div className="eyebrow" style={{ color: 'var(--gold-soft)', marginBottom: '0.75rem' }}>מוקד שירות</div>
             <p style={{ fontSize: '0.88rem', color: 'rgba(255,255,255,0.7)', lineHeight: 1.9, margin: 0 }}>
-              03-1234567<br />
-              support@hayitron.co.il<br />
+              וואצאפ: 0507216745<br />
+              contact.jewishheart@gmail.com<br />
               א׳–ה׳ 08:00–19:00
             </p>
           </div>

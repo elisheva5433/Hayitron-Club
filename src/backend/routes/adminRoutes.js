@@ -1,6 +1,7 @@
 import express from 'express';
 import {
 	auditLogsController,
+	adminCardOrdersController,
 	adminSummaryController,
 	adminPostsController,
 	adminUsersController,
@@ -22,6 +23,7 @@ const router = express.Router();
 router.get('/summary', adminSummaryController);
 router.get('/audit-logs', auditLogsController);
 router.get('/users', adminUsersController);
+router.get('/card-orders', adminCardOrdersController);
 router.patch('/users/:userId', updateAdminUserController);
 router.patch('/voting-window', updateVotingWindowController);
 router.get('/posts', adminPostsController);

@@ -11,12 +11,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   createBanner,
   createBroadcast,
   createPurchaseGroup,
   getAdminAuditLogs,
+  getAdminCardOrders,
   getAdminSummary,
   getAdminPosts,
   getPurchaseGroups,
@@ -35,7 +36,7 @@ function AdminPage() {
   const [users, setUsers] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const { member, isAdmin } = useAuth();
+  const { adminUser, logout: logoutAdmin } = useAdminAuth();
   const [summary, setSummary] = useState({
     kpis: { totalUsers: 0, activeUsers: 0, issuedCards: 0, activeCards: 0, totalVolume: 0 },
     votes: [],
@@ -53,25 +54,23 @@ function AdminPage() {
   const [postFilter, setPostFilter] = useState('all');
   const [userQuery, setUserQuery] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
+  const [cardOrders, setCardOrders] = useState([]);
 
   useEffect(() => {
     async function loadAdmin() {
-      if (!isAdmin || !member?.email) {
-        setLoading(false);
-        return;
-      }
-
       try {
         setLoading(true);
-        const [summaryData, usersData, auditData] = await Promise.all([
-          getAdminSummary(member.email),
-          getAdminUsers(member.email),
-          getAdminAuditLogs(member.email, 80),
+        const [summaryData, usersData, auditData, ordersData] = await Promise.all([
+          getAdminSummary(),
+          getAdminUsers(),
+          getAdminAuditLogs(80),
+          getAdminCardOrders(),
         ]);
         setSummary(summaryData);
         setUsers(usersData.users || []);
         setAuditLogs(auditData.logs || []);
-        const groupsData = await getPurchaseGroups(member.email);
+        setCardOrders(ordersData.orders || []);
+        const groupsData = await getPurchaseGroups();
         setGroups(groupsData.groups || []);
       } catch (err) {
         setError(err.message);
@@ -81,28 +80,26 @@ function AdminPage() {
     }
 
     loadAdmin();
-  }, [isAdmin, member?.email]);
+  }, []);
 
   async function refreshUsersAndSummary() {
-    if (!member?.email) {
-      return;
-    }
-
-    const [summaryData, usersData, auditData] = await Promise.all([
-      getAdminSummary(member.email),
-      getAdminUsers(member.email),
-      getAdminAuditLogs(member.email, 80),
+    const [summaryData, usersData, auditData, ordersData] = await Promise.all([
+      getAdminSummary(),
+      getAdminUsers(),
+      getAdminAuditLogs(80),
+      getAdminCardOrders(),
     ]);
     setSummary(summaryData);
     setUsers(usersData.users || []);
     setAuditLogs(auditData.logs || []);
-    const groupsData = await getPurchaseGroups(member.email);
+    setCardOrders(ordersData.orders || []);
+    const groupsData = await getPurchaseGroups();
     setGroups(groupsData.groups || []);
   }
 
   async function handlePostStatus(postId, status) {
     try {
-      await updateAdminPost(member.email, postId, { status });
+      await updateAdminPost(postId, { status });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -111,21 +108,52 @@ function AdminPage() {
 
   function exportToExcel() {
     const workbook = XLSX.utils.book_new();
-    const sheet = XLSX.utils.json_to_sheet(users.map((user) => ({
+    const cardRows = cardOrders.map((order) => ({
+      מזהה_הזמנה: order.id,
+      סטטוס: order.paymentStatus,
+      מספר_כרטיס: order.cardNumber || '',
+      סוג_כרטיס: order.cardTitle,
+      שם_בעל_הכרטיס: order.holderName,
+      תעודת_זהות_בעל_הכרטיס: order.holderIdNumber,
+      כתובת_בעל_הכרטיס: order.holderAddress,
+      טלפון_בעל_הכרטיס: order.holderPhone,
+      מייל_בעל_הכרטיס: order.holderEmail,
+      שם_על_הכרטיס: order.holderCardName,
+      שם_המזמין: order.purchaserName,
+      טלפון_המזמין: order.purchaserPhone,
+      מייל_המזמין: order.purchaserEmail,
+      קבלת_הכרטיס: order.deliveryMethod === 'home_delivery' ? 'משלוח עד הבית' : 'איסוף מנקודת חלוקה',
+      נקודת_חלוקה: order.pickupPoint || '',
+      מחיר_כרטיס: order.cardPrice,
+      דמי_משלוח: order.shippingFee,
+      סהכ: order.totalAmount,
+      אסמכתת_תשלום: order.paymentReference || '',
+      תאריך_הזמנה: order.createdAt,
+      תאריך_תשלום: order.paidAt || '',
+    }));
+    const cardsSheet = XLSX.utils.json_to_sheet(cardRows);
+    XLSX.utils.book_append_sheet(workbook, cardsSheet, 'כל הכרטיסים');
+
+    const usersSheet = XLSX.utils.json_to_sheet(users.map((user) => ({
+      מזהה_משתמש: user.id,
       שם: user.name,
       אימייל: user.email,
+      טלפון: user.phone || '',
+      תעודת_זהות: user.idNumber || '',
+      כתובת: user.address || '',
       סטטוס: user.status,
       יתרה: user.balance,
-      כרטיס: user.cardNumber,
+      מספר_כרטיס: user.cardNumber || '',
+      שם_על_הכרטיס: user.cardName || '',
       תפקיד: user.role,
     })));
-    XLSX.utils.book_append_sheet(workbook, sheet, 'Users');
-    XLSX.writeFile(workbook, 'hayitron-admin-users.xlsx');
+    XLSX.utils.book_append_sheet(workbook, usersSheet, 'משתמשים');
+    XLSX.writeFile(workbook, 'hayitron-admin-cards.xlsx');
   }
 
   async function handleVotingToggle() {
     try {
-      await updateVotingWindow(member.email, !summary.votingOpen);
+      await updateVotingWindow(!summary.votingOpen);
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -134,7 +162,7 @@ function AdminPage() {
 
   async function handleUserStatus(userId, nextStatus) {
     try {
-      await updateAdminUser(member.email, userId, { status: nextStatus });
+      await updateAdminUser(userId, { status: nextStatus });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -148,7 +176,7 @@ function AdminPage() {
     }
 
     try {
-      await updateAdminUser(member.email, userId, { creditAmount: Number(value) });
+      await updateAdminUser(userId, { creditAmount: Number(value) });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -162,7 +190,7 @@ function AdminPage() {
     }
 
     try {
-      await createBanner(member.email, bannerForm);
+      await createBanner(bannerForm);
       setBannerForm({ title: '', placement: 'עמוד הבית', imagePath: '', imageBase64: '' });
       await refreshUsersAndSummary();
     } catch (err) {
@@ -189,7 +217,7 @@ function AdminPage() {
 
   async function handleBannerStatus(bannerId, status) {
     try {
-      await updateBanner(member.email, bannerId, { status });
+      await updateBanner(bannerId, { status });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -202,7 +230,7 @@ function AdminPage() {
     }
 
     try {
-      const result = await createBroadcast(member.email, { subject: newsletterSubject, body: newsletterText });
+      const result = await createBroadcast({ subject: newsletterSubject, body: newsletterText });
       setNewsletterDelivery(result.delivery || null);
       setNewsletterSubject('');
       setNewsletterText('');
@@ -220,7 +248,7 @@ function AdminPage() {
     }
 
     try {
-      await createPurchaseGroup(member.email, groupForm);
+      await createPurchaseGroup(groupForm);
       setGroupForm({ title: '', category: 'בית וגינה', region: 'כל הארץ', supplier: '', closesAt: '', inventory: '', targetPrice: '' });
       await refreshUsersAndSummary();
     } catch (err) {
@@ -230,23 +258,11 @@ function AdminPage() {
 
   async function handleGroupStatus(groupId, nextStatus) {
     try {
-      await updatePurchaseGroup(member.email, groupId, { status: nextStatus });
+      await updatePurchaseGroup(groupId, { status: nextStatus });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
     }
-  }
-
-  if (!isAdmin) {
-    return (
-      <section style={{ background: 'var(--ink)', color: 'white', padding: '6rem 0', textAlign: 'center' }}>
-        <div className="container">
-          <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🔒</div>
-          <h2 className="font-display" style={{ color: 'white', marginBottom: '0.5rem' }}>גישה מוגבלת</h2>
-          <p style={{ color: 'rgba(255,255,255,0.6)' }}>דף זה מיועד למנהלים בלבד.</p>
-        </div>
-      </section>
-    );
   }
 
   if (loading) {
@@ -266,9 +282,12 @@ function AdminPage() {
   return (
     <>
       <section style={{ background: 'var(--ink)', color: 'white', padding: '3.5rem 0' }}>
-        <div className="container">
-          <h2 className="font-display" style={{ margin: 0, color: 'white' }}>לוח ניהול מערכת</h2>
-          <p style={{ color: 'rgba(255,255,255,0.6)', margin: '0.5rem 0 0' }}>ניהול מנהלים בלבד</p>
+        <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem' }}>
+          <div>
+            <h2 className="font-display" style={{ margin: 0, color: 'white' }}>לוח ניהול מערכת</h2>
+            <p style={{ color: 'rgba(255,255,255,0.6)', margin: '0.5rem 0 0' }}>מחובר/ת כ-{adminUser?.email}</p>
+          </div>
+          <button className="btn-ghost" type="button" onClick={logoutAdmin}>התנתקות</button>
         </div>
       </section>
 

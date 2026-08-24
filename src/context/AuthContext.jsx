@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, useEffect } from 'react';
-import { loginUser, registerUser, topupBalance } from '../services/api';
+import { getTransactions, loginUser, registerUser, topupBalance } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -7,6 +7,7 @@ export function AuthProvider({ children }) {
   const [member, setMember] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [transactions, setTransactions] = useState([]);
 
   // Load saved user from localStorage on mount
   useEffect(() => {
@@ -22,6 +23,14 @@ export function AuthProvider({ children }) {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (!member?.email) return;
+
+    getTransactions(member.email)
+      .then((data) => setTransactions(data.transactions || []))
+      .catch((error) => console.error('Failed to load transactions:', error));
+  }, [member?.email]);
 
   // Save user to localStorage whenever it changes
   useEffect(() => {
@@ -44,6 +53,7 @@ export function AuthProvider({ children }) {
     const data = await registerUser({ name, email, password, cardNumber, cardId, idNumber, address, phone, cardName });
     setMember(data.user);
     setIsAuthenticated(true);
+    setTransactions([]);
     setStatusMessage('ההרשמה הצליחה');
     return data;
   };
@@ -62,20 +72,21 @@ export function AuthProvider({ children }) {
   const logout = () => {
     setMember(null);
     setIsAuthenticated(false);
+    setTransactions([]);
     setStatusMessage('התנתקת בהצלחה');
   };
 
   const value = useMemo(() => ({
     member,
+    transactions,
     isAuthenticated,
-    isAdmin: member?.role === 'admin',
     statusMessage,
     setStatusMessage,
     login,
     register,
     topup,
     logout,
-  }), [member, isAuthenticated, statusMessage]);
+  }), [member, transactions, isAuthenticated, statusMessage]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

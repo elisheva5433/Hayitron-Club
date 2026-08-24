@@ -16,38 +16,40 @@ function parseBenefit(row) {
   }
 }
 
-export function getCards() {
-  const db = getDatabase();
-  return db.prepare('SELECT * FROM cards ORDER BY CASE id WHEN ? THEN 1 WHEN ? THEN 2 WHEN ? THEN 3 ELSE 4 END')
-    .all('basic', 'beit-naaman-men', 'beit-naaman-women');
+export async function getCards() {
+  const db = await getDatabase();
+  const { rows } = await db.query("SELECT * FROM cards ORDER BY CASE id WHEN 'basic' THEN 1 WHEN 'beit-naaman-men' THEN 2 WHEN 'beit-naaman-women' THEN 3 ELSE 4 END");
+  return rows;
 }
 
-export function getCardBenefits(cardId) {
-  const db = getDatabase();
-  const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(cardId);
+export async function getCardBenefits(cardId) {
+  const db = await getDatabase();
+  const { rows: cards } = await db.query('SELECT * FROM cards WHERE id = ?', [cardId]);
+  const card = cards[0];
   if (!card) {
     const error = new Error('הכרטיס לא נמצא');
     error.statusCode = 404;
     throw error;
   }
 
-  const rows = db.prepare(`
+  const { rows } = await db.query(`
     SELECT benefits.*
     FROM card_benefits
-    JOIN benefits ON benefits.id = card_benefits.benefitId
-    WHERE card_benefits.cardId = ?
-    ORDER BY benefits.businessName
-  `).all(cardId);
+    JOIN benefits ON benefits.id = card_benefits.benefitid
+    WHERE card_benefits.cardid = ?
+    ORDER BY benefits.businessname
+  `, [cardId]);
 
   return { card, benefits: rows.map(parseBenefit) };
 }
 
-export function validateCardId(cardId) {
-  const db = getDatabase();
-  return Boolean(db.prepare('SELECT 1 FROM cards WHERE id = ?').get(cardId));
+export async function validateCardId(cardId) {
+  const db = await getDatabase();
+  const { rowCount } = await db.query('SELECT 1 FROM cards WHERE id = ?', [cardId]);
+  return rowCount > 0;
 }
 
-export function assignUserCard(userId, cardId) {
-  const db = getDatabase();
-  db.prepare('INSERT OR IGNORE INTO user_cards (userId, cardId) VALUES (?, ?)').run(userId, cardId);
+export async function assignUserCard(userId, cardId) {
+  const db = await getDatabase();
+  await db.query('INSERT INTO user_cards (userid, cardid) VALUES (?, ?)', [userId, cardId]);
 }
