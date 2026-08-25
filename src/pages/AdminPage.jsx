@@ -15,18 +15,31 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   createBanner,
   createBroadcast,
+  createAdminCommunityContent,
+  createAdminForumBlock,
+  createAdminPurchaseGroupProduct,
   createPurchaseGroup,
+  deleteAdminPurchaseGroupProduct,
+  getAdminCommunityContent,
+  getAdminForumBlocks,
+  getAdminForumThreads,
+  getAdminPurchaseGroupProducts,
   getAdminAuditLogs,
   getAdminCardOrders,
   getAdminSummary,
   getAdminPosts,
   getPurchaseGroups,
   getAdminUsers,
+  updateAdminCommunityContent,
+  updateAdminForumThread,
+  updateAdminForumBlock,
+  updateAdminPurchaseGroupProduct,
   updateAdminPost,
   updateAdminUser,
   updateBanner,
   updatePurchaseGroup,
   updateVotingWindow,
+  cancelAdminForumBlock,
 } from '../services/api';
 import * as XLSX from 'xlsx';
 
@@ -55,6 +68,22 @@ function AdminPage() {
   const [userQuery, setUserQuery] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
   const [cardOrders, setCardOrders] = useState([]);
+  const [forumThreadsQueue, setForumThreadsQueue] = useState([]);
+  const [forumThreadStatusFilter, setForumThreadStatusFilter] = useState('pending');
+  const [forumBlocks, setForumBlocks] = useState([]);
+  const [contentItems, setContentItems] = useState([]);
+  const [groupProducts, setGroupProducts] = useState([]);
+  const [blockForm, setBlockForm] = useState({ userId: '', blockType: 'temporary', endsAt: '', reasonText: '' });
+  const [contentForm, setContentForm] = useState({ itemType: 'article', title: '', text: '' });
+  const [groupProductForm, setGroupProductForm] = useState({ groupId: '', productId: '', name: '', targetPrice: '', maxQuantity: '', opensAt: '', closesAt: '', imageLink: '' });
+  const [editingThreadId, setEditingThreadId] = useState(null);
+  const [editingThreadForm, setEditingThreadForm] = useState({ title: '', text: '', categoryId: '', keywords: '' });
+  const [editingBlockId, setEditingBlockId] = useState(null);
+  const [editingBlockForm, setEditingBlockForm] = useState({ blockType: 'temporary', endsAt: '', reasonText: '' });
+  const [editingContentId, setEditingContentId] = useState(null);
+  const [editingContentForm, setEditingContentForm] = useState({ itemType: 'article', title: '', text: '', orderNo: 0, imageLink: '' });
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [editingProductForm, setEditingProductForm] = useState({ name: '', productId: '', targetPrice: '', maxQuantity: '', opensAt: '', closesAt: '', imageLink: '' });
 
   useEffect(() => {
     async function loadAdmin() {
@@ -72,6 +101,16 @@ function AdminPage() {
         setCardOrders(ordersData.orders || []);
         const groupsData = await getPurchaseGroups();
         setGroups(groupsData.groups || []);
+        const [threadsQueueData, blocksData, contentData, productsData] = await Promise.all([
+          getAdminForumThreads('pending'),
+          getAdminForumBlocks(),
+          getAdminCommunityContent(),
+          getAdminPurchaseGroupProducts(),
+        ]);
+        setForumThreadsQueue(threadsQueueData.threads || []);
+        setForumBlocks(blocksData.blocks || []);
+        setContentItems(contentData.items || []);
+        setGroupProducts(productsData.products || []);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -95,6 +134,221 @@ function AdminPage() {
     setCardOrders(ordersData.orders || []);
     const groupsData = await getPurchaseGroups();
     setGroups(groupsData.groups || []);
+    const [threadsQueueData, blocksData, contentData, productsData] = await Promise.all([
+      getAdminForumThreads(forumThreadStatusFilter),
+      getAdminForumBlocks(),
+      getAdminCommunityContent(),
+      getAdminPurchaseGroupProducts(),
+    ]);
+    setForumThreadsQueue(threadsQueueData.threads || []);
+    setForumBlocks(blocksData.blocks || []);
+    setContentItems(contentData.items || []);
+    setGroupProducts(productsData.products || []);
+  }
+
+  async function handleForumStatusFilterChange(nextStatus) {
+    setForumThreadStatusFilter(nextStatus);
+    try {
+      const queueData = await getAdminForumThreads(nextStatus);
+      setForumThreadsQueue(queueData.threads || []);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleForumThreadDecision(threadId, status) {
+    try {
+      await updateAdminForumThread(threadId, { status });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function startThreadEdit(thread) {
+    setEditingThreadId(thread.id);
+    setEditingThreadForm({
+      title: thread.title || '',
+      text: thread.text || '',
+      categoryId: String(thread.categoryId || ''),
+      keywords: Array.isArray(thread.keywords) ? thread.keywords.join(', ') : String(thread.keywords || ''),
+    });
+  }
+
+  async function saveThreadEdit(threadId) {
+    try {
+      await updateAdminForumThread(threadId, {
+        title: editingThreadForm.title,
+        text: editingThreadForm.text,
+        categoryId: Number(editingThreadForm.categoryId || 0),
+        keywords: editingThreadForm.keywords.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 3),
+      });
+      setEditingThreadId(null);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleForumBlockSubmit(event) {
+    event.preventDefault();
+    try {
+      await createAdminForumBlock({
+        userId: Number(blockForm.userId),
+        blockType: blockForm.blockType,
+        endsAt: blockForm.blockType === 'temporary' ? blockForm.endsAt : null,
+        reasonText: blockForm.reasonText,
+      });
+      setBlockForm({ userId: '', blockType: 'temporary', endsAt: '', reasonText: '' });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleCancelBlock(blockId) {
+    try {
+      await cancelAdminForumBlock(blockId);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function startBlockEdit(block) {
+    setEditingBlockId(block.id);
+    setEditingBlockForm({
+      blockType: block.blockType || 'temporary',
+      endsAt: block.endsAt ? String(block.endsAt).slice(0, 16) : '',
+      reasonText: block.reasonText || '',
+    });
+  }
+
+  async function saveBlockEdit(blockId) {
+    try {
+      await updateAdminForumBlock(blockId, {
+        blockType: editingBlockForm.blockType,
+        endsAt: editingBlockForm.blockType === 'temporary' ? editingBlockForm.endsAt : null,
+        reasonText: editingBlockForm.reasonText,
+      });
+      setEditingBlockId(null);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleContentSubmit(event) {
+    event.preventDefault();
+    try {
+      await createAdminCommunityContent(contentForm);
+      setContentForm({ itemType: 'article', title: '', text: '' });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleContentToggle(item) {
+    try {
+      await updateAdminCommunityContent(item.id, { isActive: !item.isActive });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function startContentEdit(item) {
+    setEditingContentId(item.id);
+    setEditingContentForm({
+      itemType: item.itemType || 'article',
+      title: item.title || '',
+      text: item.text || '',
+      orderNo: Number(item.orderNo || 0),
+      imageLink: item.imageLink || '',
+    });
+  }
+
+  async function saveContentEdit(itemId) {
+    try {
+      await updateAdminCommunityContent(itemId, editingContentForm);
+      setEditingContentId(null);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleGroupProductSubmit(event) {
+    event.preventDefault();
+    try {
+      await createAdminPurchaseGroupProduct({
+        groupId: Number(groupProductForm.groupId),
+        productId: groupProductForm.productId,
+        name: groupProductForm.name,
+        targetPrice: Number(groupProductForm.targetPrice),
+        maxQuantity: Number(groupProductForm.maxQuantity || 0),
+        opensAt: groupProductForm.opensAt || null,
+        closesAt: groupProductForm.closesAt || null,
+        imageLink: groupProductForm.imageLink,
+      });
+      setGroupProductForm({ groupId: '', productId: '', name: '', targetPrice: '', maxQuantity: '', opensAt: '', closesAt: '', imageLink: '' });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleGroupProductStatus(productId, status) {
+    try {
+      await updateAdminPurchaseGroupProduct(productId, { status });
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function startProductEdit(product) {
+    setEditingProductId(product.id);
+    setEditingProductForm({
+      name: product.name || '',
+      productId: product.productId || '',
+      targetPrice: String(product.targetPrice || ''),
+      maxQuantity: String(product.maxQuantity || ''),
+      opensAt: product.opensAt ? String(product.opensAt).slice(0, 16) : '',
+      closesAt: product.closesAt ? String(product.closesAt).slice(0, 16) : '',
+      imageLink: product.imageLink || '',
+    });
+  }
+
+  async function saveProductEdit(productId) {
+    try {
+      await updateAdminPurchaseGroupProduct(productId, {
+        name: editingProductForm.name,
+        productId: editingProductForm.productId,
+        targetPrice: Number(editingProductForm.targetPrice || 0),
+        maxQuantity: Number(editingProductForm.maxQuantity || 0),
+        opensAt: editingProductForm.opensAt || null,
+        closesAt: editingProductForm.closesAt || null,
+        imageLink: editingProductForm.imageLink,
+      });
+      setEditingProductId(null);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleGroupProductDelete(productId) {
+    if (!window.confirm('למחוק את המוצר לצמיתות?')) {
+      return;
+    }
+    try {
+      await deleteAdminPurchaseGroupProduct(productId);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function handlePostStatus(postId, status) {
@@ -444,6 +698,61 @@ function AdminPage() {
                   </div>
                 ))}
               </div>
+
+              <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '1.2rem 0' }} />
+
+              <h4 className="font-display" style={{ marginTop: 0, marginBottom: '0.8rem', fontSize: '1.05rem' }}>הוספת מוצר לקבוצת רכישה</h4>
+              <form onSubmit={handleGroupProductSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
+                <select value={groupProductForm.groupId} onChange={(event) => setGroupProductForm((current) => ({ ...current, groupId: event.target.value }))}>
+                  <option value="">בחר קבוצת רכישה</option>
+                  {groups.map((group) => <option key={group.id} value={group.id}>{group.title}</option>)}
+                </select>
+                <input placeholder="מזהה מוצר" value={groupProductForm.productId} onChange={(event) => setGroupProductForm((current) => ({ ...current, productId: event.target.value }))} />
+                <input placeholder="שם מוצר" value={groupProductForm.name} onChange={(event) => setGroupProductForm((current) => ({ ...current, name: event.target.value }))} />
+                <input type="number" placeholder="מחיר מוזל" value={groupProductForm.targetPrice} onChange={(event) => setGroupProductForm((current) => ({ ...current, targetPrice: event.target.value }))} />
+                <input type="number" placeholder="כמות מקסימלית" value={groupProductForm.maxQuantity} onChange={(event) => setGroupProductForm((current) => ({ ...current, maxQuantity: event.target.value }))} />
+                <input type="datetime-local" value={groupProductForm.opensAt} onChange={(event) => setGroupProductForm((current) => ({ ...current, opensAt: event.target.value }))} />
+                <input type="datetime-local" value={groupProductForm.closesAt} onChange={(event) => setGroupProductForm((current) => ({ ...current, closesAt: event.target.value }))} />
+                <input placeholder="קישור תמונה" value={groupProductForm.imageLink} onChange={(event) => setGroupProductForm((current) => ({ ...current, imageLink: event.target.value }))} />
+                <button className="btn-primary" type="submit">הוסף מוצר</button>
+              </form>
+
+              <h4 className="font-display" style={{ marginTop: 0, marginBottom: '0.8rem', fontSize: '1.05rem' }}>מוצרים קיימים בקבוצות</h4>
+              <div style={{ display: 'grid', gap: '0.6rem', maxHeight: '300px', overflowY: 'auto' }}>
+                {groupProducts.map((product) => (
+                  <div key={product.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', alignItems: 'center' }}>
+                    {editingProductId === product.id ? (
+                      <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
+                        <input value={editingProductForm.name} onChange={(event) => setEditingProductForm((current) => ({ ...current, name: event.target.value }))} placeholder="שם מוצר" />
+                        <input value={editingProductForm.productId} onChange={(event) => setEditingProductForm((current) => ({ ...current, productId: event.target.value }))} placeholder="מזהה מוצר" />
+                        <input type="number" value={editingProductForm.targetPrice} onChange={(event) => setEditingProductForm((current) => ({ ...current, targetPrice: event.target.value }))} placeholder="מחיר" />
+                        <input type="number" value={editingProductForm.maxQuantity} onChange={(event) => setEditingProductForm((current) => ({ ...current, maxQuantity: event.target.value }))} placeholder="כמות מקסימלית" />
+                        <input type="datetime-local" value={editingProductForm.opensAt} onChange={(event) => setEditingProductForm((current) => ({ ...current, opensAt: event.target.value }))} />
+                        <input type="datetime-local" value={editingProductForm.closesAt} onChange={(event) => setEditingProductForm((current) => ({ ...current, closesAt: event.target.value }))} />
+                        <input value={editingProductForm.imageLink} onChange={(event) => setEditingProductForm((current) => ({ ...current, imageLink: event.target.value }))} placeholder="קישור תמונה" />
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveProductEdit(product.id)}>שמור עריכה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingProductId(null)}>בטל</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{product.name}</div>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>₪{product.targetPrice} · {product.currentQuantity}/{product.maxQuantity || '∞'}</div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <button className={product.status === 'open' ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0 }} onClick={() => handleGroupProductStatus(product.id, product.status === 'open' ? 'closed' : 'open')} type="button">
+                            {product.status === 'open' ? 'סגור' : 'פתח'}
+                          </button>
+                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => startProductEdit(product)} type="button">עריכה מלאה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => handleGroupProductDelete(product.id)} type="button">מחיקה</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="card card-body">
@@ -460,6 +769,158 @@ function AdminPage() {
                 </ResponsiveContainer>
               </div>
             </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
+            <div className="card card-body">
+              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>אישור אשכולות פורום</h3>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem', flexWrap: 'wrap' }}>
+                {[
+                  { id: 'pending', label: 'ממתינים' },
+                  { id: 'approved', label: 'מאושרים' },
+                  { id: 'rejected', label: 'נדחו' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleForumStatusFilterChange(item.id)}
+                    className={forumThreadStatusFilter === item.id ? 'btn-teal' : 'btn-ghost'}
+                    style={{ marginTop: 0 }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gap: '0.75rem' }}>
+                {forumThreadsQueue.length ? forumThreadsQueue.map((thread) => (
+                  <div key={thread.id} className="tile">
+                    {editingThreadId === thread.id ? (
+                      <div style={{ display: 'grid', gap: '0.55rem' }}>
+                        <input value={editingThreadForm.title} onChange={(event) => setEditingThreadForm((current) => ({ ...current, title: event.target.value }))} placeholder="כותרת" />
+                        <textarea value={editingThreadForm.text} onChange={(event) => setEditingThreadForm((current) => ({ ...current, text: event.target.value }))} placeholder="תוכן" style={{ minHeight: '80px', resize: 'vertical' }} />
+                        <input value={editingThreadForm.keywords} onChange={(event) => setEditingThreadForm((current) => ({ ...current, keywords: event.target.value }))} placeholder="מילות מפתח" />
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button className="btn-teal" style={{ marginTop: 0 }} onClick={() => saveThreadEdit(thread.id)} type="button">שמור עריכה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => setEditingThreadId(null)} type="button">בטל</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ fontWeight: 700 }}>{thread.title}</div>
+                        <div style={{ fontSize: '0.85rem', color: 'var(--ink-soft)' }}>{thread.category} · {thread.authorName}</div>
+                        <p style={{ marginBottom: '0.6rem' }}>{thread.text}</p>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <button className="btn-teal" style={{ marginTop: 0 }} onClick={() => handleForumThreadDecision(thread.id, 'approved')} type="button">אשר</button>
+                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => handleForumThreadDecision(thread.id, 'rejected')} type="button">דחה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => startThreadEdit(thread)} type="button">עריכה מלאה</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )) : <div style={{ color: 'var(--ink-soft)' }}>אין אשכולות ממתינים כרגע.</div>}
+              </div>
+            </div>
+
+            <div className="card card-body">
+              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ניהול חסימות פורום</h3>
+              <form onSubmit={handleForumBlockSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
+                <input placeholder="מזהה משתמש" value={blockForm.userId} onChange={(event) => setBlockForm((current) => ({ ...current, userId: event.target.value }))} />
+                <select value={blockForm.blockType} onChange={(event) => setBlockForm((current) => ({ ...current, blockType: event.target.value }))}>
+                  <option value="temporary">חסימה זמנית</option>
+                  <option value="permanent">חסימה קבועה</option>
+                </select>
+                {blockForm.blockType === 'temporary' ? (
+                  <input type="datetime-local" value={blockForm.endsAt} onChange={(event) => setBlockForm((current) => ({ ...current, endsAt: event.target.value }))} />
+                ) : null}
+                <input placeholder="סיבת חסימה" value={blockForm.reasonText} onChange={(event) => setBlockForm((current) => ({ ...current, reasonText: event.target.value }))} />
+                <button className="btn-primary" type="submit">חסום משתמש</button>
+              </form>
+              <div style={{ display: 'grid', gap: '0.55rem', maxHeight: '300px', overflowY: 'auto' }}>
+                {forumBlocks.map((block) => (
+                  <div key={block.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', alignItems: 'center' }}>
+                    {editingBlockId === block.id ? (
+                      <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
+                        <select value={editingBlockForm.blockType} onChange={(event) => setEditingBlockForm((current) => ({ ...current, blockType: event.target.value }))}>
+                          <option value="temporary">חסימה זמנית</option>
+                          <option value="permanent">חסימה קבועה</option>
+                        </select>
+                        {editingBlockForm.blockType === 'temporary' ? <input type="datetime-local" value={editingBlockForm.endsAt} onChange={(event) => setEditingBlockForm((current) => ({ ...current, endsAt: event.target.value }))} /> : null}
+                        <input value={editingBlockForm.reasonText} onChange={(event) => setEditingBlockForm((current) => ({ ...current, reasonText: event.target.value }))} placeholder="סיבת חסימה" />
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveBlockEdit(block.id)}>שמור עריכה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingBlockId(null)}>בטל</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{block.userName} ({block.userEmail})</div>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{block.blockType} · התחלה: {block.startsAt}</div>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>סיום: {block.endsAt || 'ללא'}</div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          {!block.cancelledAt ? <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => handleCancelBlock(block.id)} type="button">בטל חסימה</button> : <span style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>בוטלה</span>}
+                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => startBlockEdit(block)} type="button">עריכה מלאה</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
+            <div className="card card-body">
+              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>תוכן קהילתי דינמי</h3>
+              <form onSubmit={handleContentSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
+                <select value={contentForm.itemType} onChange={(event) => setContentForm((current) => ({ ...current, itemType: event.target.value }))}>
+                  <option value="article">מאמר</option>
+                  <option value="survey">סקר שוק</option>
+                  <option value="guide">מידע כללי</option>
+                </select>
+                <input placeholder="כותרת" value={contentForm.title} onChange={(event) => setContentForm((current) => ({ ...current, title: event.target.value }))} />
+                <textarea placeholder="תוכן" value={contentForm.text} onChange={(event) => setContentForm((current) => ({ ...current, text: event.target.value }))} style={{ minHeight: '90px', resize: 'vertical' }} />
+                <button className="btn-primary" type="submit">הוסף פריט תוכן</button>
+              </form>
+              <div style={{ display: 'grid', gap: '0.6rem', maxHeight: '300px', overflowY: 'auto' }}>
+                {contentItems.map((item) => (
+                  <div key={item.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem' }}>
+                    {editingContentId === item.id ? (
+                      <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
+                        <select value={editingContentForm.itemType} onChange={(event) => setEditingContentForm((current) => ({ ...current, itemType: event.target.value }))}>
+                          <option value="article">מאמר</option>
+                          <option value="survey">סקר שוק</option>
+                          <option value="guide">מידע כללי</option>
+                        </select>
+                        <input value={editingContentForm.title} onChange={(event) => setEditingContentForm((current) => ({ ...current, title: event.target.value }))} placeholder="כותרת" />
+                        <textarea value={editingContentForm.text} onChange={(event) => setEditingContentForm((current) => ({ ...current, text: event.target.value }))} placeholder="תוכן" style={{ minHeight: '80px', resize: 'vertical' }} />
+                        <input type="number" value={editingContentForm.orderNo} onChange={(event) => setEditingContentForm((current) => ({ ...current, orderNo: Number(event.target.value || 0) }))} placeholder="סדר" />
+                        <input value={editingContentForm.imageLink} onChange={(event) => setEditingContentForm((current) => ({ ...current, imageLink: event.target.value }))} placeholder="קישור תמונה" />
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveContentEdit(item.id)}>שמור עריכה</button>
+                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingContentId(null)}>בטל</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{item.title}</div>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{item.itemType}</div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <button className={item.isActive ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0 }} onClick={() => handleContentToggle(item)} type="button">
+                            {item.isActive ? 'הסתר' : 'הפעל'}
+                          </button>
+                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => startContentEdit(item)} type="button">עריכה מלאה</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
           </div>
 
           {/* Voting Windows */}

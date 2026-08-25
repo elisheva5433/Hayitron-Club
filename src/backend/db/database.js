@@ -24,6 +24,17 @@ const camelCaseColumns = new Map([
   ['optionid', 'optionId'], ['imagepath', 'imagePath'], ['actoremail', 'actorEmail'],
   ['entitytype', 'entityType'], ['entityid', 'entityId'], ['businessname', 'businessName'],
   ['targetprice', 'targetPrice'], ['closesat', 'closesAt'], ['detailsjson', 'detailsJson'],
+  ['firstname', 'firstName'], ['lastname', 'lastName'], ['threadid', 'threadId'],
+  ['categoryid', 'categoryId'], ['authorid', 'authorId'], ['authorname', 'authorName'],
+  ['searchvector', 'searchVector'], ['isapproved', 'isApproved'], ['approvedat', 'approvedAt'],
+  ['approvedby', 'approvedBy'], ['replycount', 'replyCount'], ['isactive', 'isActive'],
+  ['startedat', 'startedAt'], ['endsat', 'endsAt'], ['blocktype', 'blockType'],
+  ['reasontext', 'reasonText'], ['startsat', 'startsAt'], ['endsat', 'endsAt'],
+  ['cancelledat', 'cancelledAt'], ['cancelledby', 'cancelledBy'], ['bannertext', 'bannerText'],
+  ['orderno', 'orderNo'], ['itemtype', 'itemType'], ['publishedat', 'publishedAt'],
+  ['productid', 'productId'], ['groupid', 'groupId'], ['imagelink', 'imageLink'],
+  ['maxquantity', 'maxQuantity'], ['opensat', 'opensAt'], ['closedat', 'closedAt'],
+  ['currentquantity', 'currentQuantity'],
   ['benefittext', 'benefitText'], ['totalusers', 'totalUsers'], ['activeusers', 'activeUsers'],
   ['twofasecret', 'twoFactorSecret'], ['twofaenabled', 'twoFactorEnabled'],
 ]);
@@ -84,6 +95,23 @@ async function executeSchema(db) {
     CREATE TABLE IF NOT EXISTS surveys (id SERIAL PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS survey_answers (id SERIAL PRIMARY KEY, surveyid INTEGER NOT NULL REFERENCES surveys(id), label TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS purchase_groups (id SERIAL PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, region TEXT NOT NULL, supplier TEXT, closesat TEXT, inventory INTEGER NOT NULL DEFAULT 0, targetprice DOUBLE PRECISION NOT NULL, participants INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS community_announcements (id SERIAL PRIMARY KEY, bannertext TEXT NOT NULL, isactive BOOLEAN NOT NULL DEFAULT TRUE, orderno INTEGER NOT NULL DEFAULT 0, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS forum_categories (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, isactive BOOLEAN NOT NULL DEFAULT TRUE, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS forum_threads (id SERIAL PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, categoryid INTEGER REFERENCES forum_categories(id), authorid INTEGER REFERENCES users(id), authorname TEXT NOT NULL, keywords TEXT NOT NULL DEFAULT '', searchvector TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', isapproved BOOLEAN NOT NULL DEFAULT FALSE, approvedat TIMESTAMPTZ, approvedby TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS forum_replies (id SERIAL PRIMARY KEY, threadid INTEGER NOT NULL REFERENCES forum_threads(id) ON DELETE CASCADE, authorid INTEGER REFERENCES users(id), authorname TEXT NOT NULL, text TEXT NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS forum_blocks (id SERIAL PRIMARY KEY, userid INTEGER NOT NULL REFERENCES users(id), blocktype TEXT NOT NULL, reasontext TEXT NOT NULL DEFAULT '', startsat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, endsat TIMESTAMPTZ, cancelledat TIMESTAMPTZ, cancelledby TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS community_content_items (id SERIAL PRIMARY KEY, itemtype TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, imagelink TEXT NOT NULL DEFAULT '', isactive BOOLEAN NOT NULL DEFAULT TRUE, orderno INTEGER NOT NULL DEFAULT 0, publishedat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS purchase_group_products (id SERIAL PRIMARY KEY, groupid INTEGER NOT NULL REFERENCES purchase_groups(id) ON DELETE CASCADE, productid TEXT NOT NULL, name TEXT NOT NULL, imagelink TEXT NOT NULL DEFAULT '', targetprice DOUBLE PRECISION NOT NULL, maxquantity INTEGER NOT NULL DEFAULT 0, currentquantity INTEGER NOT NULL DEFAULT 0, opensat TIMESTAMPTZ, closesat TIMESTAMPTZ, status TEXT NOT NULL DEFAULT 'open', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(groupid, productid));
+    CREATE TABLE IF NOT EXISTS purchase_group_orders (id SERIAL PRIMARY KEY, productid INTEGER NOT NULL REFERENCES purchase_group_products(id), useremail TEXT NOT NULL REFERENCES users(email), buyername TEXT NOT NULL, buyerphone TEXT NOT NULL, buyeremail TEXT NOT NULL, cardlast4 TEXT NOT NULL DEFAULT '', cardholdername TEXT NOT NULL DEFAULT '', cardexpmonth TEXT NOT NULL DEFAULT '', cardexpyear TEXT NOT NULL DEFAULT '', gatewayprovider TEXT NOT NULL DEFAULT 'demo', gatewaytransactionid TEXT NOT NULL DEFAULT '', paymentreference TEXT NOT NULL DEFAULT '', paymentstatus TEXT NOT NULL DEFAULT 'paid', amount DOUBLE PRECISION NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS cardlast4 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS cardholdername TEXT NOT NULL DEFAULT '';
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS cardexpmonth TEXT NOT NULL DEFAULT '';
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS cardexpyear TEXT NOT NULL DEFAULT '';
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS gatewayprovider TEXT NOT NULL DEFAULT 'demo';
+    ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS gatewaytransactionid TEXT NOT NULL DEFAULT '';
+    CREATE TABLE IF NOT EXISTS voting_rounds (id SERIAL PRIMARY KEY, title TEXT NOT NULL, startsat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, endsat TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'open', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS voting_candidates (id SERIAL PRIMARY KEY, roundid INTEGER NOT NULL REFERENCES voting_rounds(id) ON DELETE CASCADE, optionid TEXT NOT NULL, name TEXT NOT NULL, imagelink TEXT NOT NULL DEFAULT '', currentprice TEXT NOT NULL DEFAULT '', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(roundid, optionid));
+    CREATE TABLE IF NOT EXISTS voting_votes (roundid INTEGER NOT NULL REFERENCES voting_rounds(id) ON DELETE CASCADE, useremail TEXT NOT NULL REFERENCES users(email), optionid TEXT NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (roundid, useremail));
   `);
 }
 
@@ -113,6 +141,33 @@ async function seedDatabase(db) {
     if (womenCategories.has(business.cat) || sharedCategories.has(business.cat)) await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['beit-naaman-women', business.id]);
   }
   await db.query("INSERT INTO admin_settings (key, value) VALUES ('votingOpen', '1') ON CONFLICT (key) DO NOTHING");
+  await db.query("INSERT INTO community_announcements (bannertext, isactive, orderno) VALUES ('קבוצת רכישה חדשה נפתחה', TRUE, 1) ON CONFLICT DO NOTHING");
+  await db.query("INSERT INTO community_announcements (bannertext, isactive, orderno) VALUES ('נותרו 3 ימים להצבעה החודשית', TRUE, 2) ON CONFLICT DO NOTHING");
+
+  const categorySeeds = ['צרכנות', 'חינוך', 'בית ומשפחה', 'פנאי', 'שונות'];
+  for (const name of categorySeeds) {
+    await db.query('INSERT INTO forum_categories (name, isactive) VALUES (?, TRUE) ON CONFLICT (name) DO NOTHING', [name]);
+  }
+
+  await db.query("INSERT INTO community_content_items (itemtype, title, text, orderno) VALUES ('article', 'כלכלה נבונה למשפחה', 'תכנון תקציב חודשי מתחיל במעקב פשוט אחרי הוצאות קבועות ומשתנות.', 1) ON CONFLICT DO NOTHING");
+  await db.query("INSERT INTO community_content_items (itemtype, title, text, orderno) VALUES ('survey', 'סקר שוק מוצרי יסוד', 'סקירה חודשית של רמות מחירים בין רשתות מובילות.', 2) ON CONFLICT DO NOTHING");
+  await db.query("INSERT INTO community_content_items (itemtype, title, text, orderno) VALUES ('guide', 'איך עובדות קבוצות הרכישה', 'המנהל מעלה מוצרים, הקהילה מצביעה, ולאחר הסגירה מתבצעת רכישה מרוכזת.', 3) ON CONFLICT DO NOTHING");
+
+  const existingRound = await db.query("SELECT id FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+  if (!existingRound.rowCount) {
+    const now = new Date();
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0);
+    const { rows: createdRound } = await db.query("INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING id", ['הצבעת מוצר לחודש הבא', endOfMonth.toISOString()]);
+    const roundId = createdRound[0].id;
+    const candidates = [
+      ['stroller', 'עגלת תינוקות פרימיום', '', '₪890 במקום ₪1,450'],
+      ['freezer', 'מקפיא 5 מגירות', '', '₪1,290 במקום ₪1,890'],
+      ['oven', 'תנור אפייה משולב', '', '₪2,190 במקום ₪2,990'],
+    ];
+    for (const [optionId, name, imageLink, currentPrice] of candidates) {
+      await db.query('INSERT INTO voting_candidates (roundid, optionid, name, imagelink, currentprice) VALUES (?, ?, ?, ?, ?)', [roundId, optionId, name, imageLink, currentPrice]);
+    }
+  }
 }
 
 let databasePromise;

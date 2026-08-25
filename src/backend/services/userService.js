@@ -158,13 +158,33 @@ export async function getAdminSummary() {
   const db = await getDatabase();
   const userStats = await one(db, "SELECT COUNT(*) AS totalusers, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS activeusers, SUM(balance) AS totalbalance FROM users");
   const [votes, banners, setting, broadcasts, volume, categories, regions, businesses, posts, groups, surveys] = await Promise.all([
-    db.query('SELECT optionid, count FROM votes ORDER BY count DESC'), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT value FROM admin_settings WHERE key = ?', ['votingOpen']), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'),
+    db.query(`
+      SELECT vv.optionid, COUNT(*) AS count
+      FROM voting_votes vv
+      JOIN voting_rounds vr ON vr.id = vv.roundid
+      WHERE vr.status = 'open'
+      GROUP BY vv.optionid
+      ORDER BY COUNT(*) DESC
+    `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT value FROM admin_settings WHERE key = ?', ['votingOpen']), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'),
   ]);
   const groupedSurveys = Object.values(surveys.rows.reduce((all, row) => { if (!all[row.id]) all[row.id] = { id: row.id, title: row.title, status: row.status, answers: [] }; if (row.label) all[row.id].answers.push({ label: row.label, count: row.count }); return all; }, {}));
   return { kpis: { totalUsers: Number(userStats.totalUsers || 0), activeUsers: Number(userStats.activeUsers || 0), issuedCards: Number(userStats.totalUsers || 0), activeCards: Number(userStats.activeUsers || 0), totalVolume: Number(volume.rows[0].total || 0), totalBalance: Number(userStats.totalbalance || 0) }, votes: votes.rows, votingOpen: setting.rows[0]?.value === '1', banners: banners.rows, broadcasts: broadcasts.rows, charts: { categories: categories.rows, regions: regions.rows, businesses: businesses.rows }, posts: posts.rows, purchaseGroups: groups.rows, surveys: groupedSurveys };
 }
 
-export async function setVotingWindow(isOpen) { const db = await getDatabase(); await db.query('INSERT INTO admin_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', ['votingOpen', isOpen ? '1' : '0']); return { votingOpen: isOpen }; }
+export async function setVotingWindow(isOpen) {
+  const db = await getDatabase();
+  await db.query('INSERT INTO admin_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', ['votingOpen', isOpen ? '1' : '0']);
+  if (isOpen) {
+    const openRound = await one(db, "SELECT id FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+    if (!openRound) {
+      const reopenCandidate = await one(db, "SELECT id FROM voting_rounds WHERE status = 'closed' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
+      if (reopenCandidate) {
+        await db.query("UPDATE voting_rounds SET status = 'open' WHERE id = ?", [reopenCandidate.id]);
+      }
+    }
+  }
+  return { votingOpen: isOpen };
+}
 export async function getBanners() { return (await (await getDatabase()).query('SELECT * FROM banners ORDER BY id DESC')).rows; }
 export async function createBanner({ title, placement, imagePath = '', imageBase64 = '' }) { const db = await getDatabase(); let resolvedImagePath = imagePath; if (imageBase64) { const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads'); fs.mkdirSync(uploadsDir, { recursive: true }); const matches = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/); if (matches) { const fileName = `banner-${Date.now()}.${matches[1].split('/')[1].replace('jpeg', 'jpg')}`; fs.writeFileSync(path.join(uploadsDir, fileName), Buffer.from(matches[2], 'base64')); resolvedImagePath = `/uploads/${fileName}`; } } return one(db, 'INSERT INTO banners (title, placement, imagepath, status) VALUES (?, ?, ?, ?) RETURNING *', [title, placement, resolvedImagePath, 'draft']); }
 export async function updateBannerStatus(bannerId, status) { return one(await getDatabase(), 'UPDATE banners SET status = ? WHERE id = ? RETURNING *', [status, bannerId]); }
@@ -172,8 +192,699 @@ export async function createBroadcast({ subject, body }) { const db = await getD
 export async function getBroadcastRecipients() { return (await (await getDatabase()).query("SELECT email FROM users WHERE status = 'active'")).rows.map((row) => row.email); }
 export function sanitizeBroadcastRecipients(recipients) { const seen = new Set(); const accepted = []; const invalid = []; for (const value of recipients || []) { const email = String(value || '').trim().toLowerCase(); if (!email) continue; if (!EMAIL_REGEX.test(email)) { invalid.push(email); continue; } if (!seen.has(email)) { seen.add(email); accepted.push(email); } } return { accepted, invalid }; }
 export async function getPurchaseGroups() { return (await (await getDatabase()).query('SELECT * FROM purchase_groups ORDER BY createdat DESC')).rows; }
-export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice }) { return one(await getDatabase(), "INSERT INTO purchase_groups (title, category, region, supplier, closesat, inventory, targetprice, participants, status) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'planning') RETURNING *", [title, category, region, supplier, closesAt, inventory, Number(targetPrice || 0)]); }
-export async function updatePurchaseGroup(groupId, payload) { const db = await getDatabase(); const current = await one(db, 'SELECT * FROM purchase_groups WHERE id = ?', [groupId]); if (!current) { const error = new Error('קבוצת רכישה לא נמצאה'); error.statusCode = 404; throw error; } const next = { title: payload.title ?? current.title, category: payload.category ?? current.category, region: payload.region ?? current.region, supplier: payload.supplier ?? current.supplier, closesAt: payload.closesAt ?? current.closesAt, inventory: payload.inventory ?? current.inventory, targetPrice: payload.targetPrice ?? current.targetPrice, participants: payload.participants ?? current.participants, status: payload.status ?? current.status }; return one(db, 'UPDATE purchase_groups SET title = ?, category = ?, region = ?, supplier = ?, closesat = ?, inventory = ?, targetprice = ?, participants = ?, status = ? WHERE id = ? RETURNING *', [next.title, next.category, next.region, next.supplier, next.closesAt, Number(next.inventory), Number(next.targetPrice), Number(next.participants), next.status, groupId]); }
+
+async function upsertPrimaryGroupProduct(db, group) {
+  if (!group?.id) return;
+  const productStatus = group.status === 'open' ? 'open' : 'closed';
+  const productId = `group-${group.id}-main`;
+  await db.query(`
+    INSERT INTO purchase_group_products (groupid, productid, name, imagelink, targetprice, maxquantity, currentquantity, opensat, closesat, status)
+    VALUES ($1, $2, $3, '', $4, $5, 0, CURRENT_TIMESTAMP, $6, $7)
+    ON CONFLICT(groupid, productid) DO UPDATE SET
+      name = EXCLUDED.name,
+      targetprice = EXCLUDED.targetprice,
+      maxquantity = EXCLUDED.maxquantity,
+      closesat = EXCLUDED.closesat,
+      status = EXCLUDED.status
+  `, [
+    Number(group.id),
+    productId,
+    String(group.title || '').trim(),
+    Number(group.targetPrice || 0),
+    Number(group.inventory || 0),
+    group.closesAt || null,
+    productStatus,
+  ]);
+}
+
+export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice }) {
+  const db = await getDatabase();
+  const group = await one(
+    db,
+    "INSERT INTO purchase_groups (title, category, region, supplier, closesat, inventory, targetprice, participants, status) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'open') RETURNING *",
+    [title, category, region, supplier, closesAt, inventory, Number(targetPrice || 0)]
+  );
+  await upsertPrimaryGroupProduct(db, group);
+  return group;
+}
+export async function updatePurchaseGroup(groupId, payload) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM purchase_groups WHERE id = ?', [groupId]);
+  if (!current) {
+    const error = new Error('קבוצת רכישה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    title: payload.title ?? current.title,
+    category: payload.category ?? current.category,
+    region: payload.region ?? current.region,
+    supplier: payload.supplier ?? current.supplier,
+    closesAt: payload.closesAt ?? current.closesAt,
+    inventory: payload.inventory ?? current.inventory,
+    targetPrice: payload.targetPrice ?? current.targetPrice,
+    participants: payload.participants ?? current.participants,
+    status: payload.status ?? current.status,
+  };
+  const updated = await one(db, 'UPDATE purchase_groups SET title = ?, category = ?, region = ?, supplier = ?, closesat = ?, inventory = ?, targetprice = ?, participants = ?, status = ? WHERE id = ? RETURNING *', [next.title, next.category, next.region, next.supplier, next.closesAt, Number(next.inventory), Number(next.targetPrice), Number(next.participants), next.status, groupId]);
+  await upsertPrimaryGroupProduct(db, updated);
+  return updated;
+}
 export async function getCommunityPosts() { return (await (await getDatabase()).query("SELECT * FROM community_posts WHERE status != 'hidden' ORDER BY createdat DESC")).rows; }
 export async function createCommunityPost({ author, text }) { return one(await getDatabase(), "INSERT INTO community_posts (author, text, status) VALUES (?, ?, 'visible') RETURNING *", [author, text]); }
 export async function updateCommunityPostStatus(postId, status) { return one(await getDatabase(), 'UPDATE community_posts SET status = ? WHERE id = ? RETURNING *', [status, postId]); }
+
+function normalizeKeywords(rawValue) {
+  const parts = String(rawValue || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  return parts;
+}
+
+function buildForumDisplayName(firstName, lastName) {
+  const safeFirst = String(firstName || '').trim();
+  const safeLast = String(lastName || '').trim();
+  return safeLast ? `${safeFirst} ${safeLast.charAt(0)}'` : safeFirst;
+}
+
+export async function getCommunityAnnouncements() {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT id, bannertext, orderno, createdat FROM community_announcements WHERE isactive = TRUE ORDER BY orderno ASC, id DESC');
+  return rows;
+}
+
+export async function getForumCategories() {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT id, name FROM forum_categories WHERE isactive = TRUE ORDER BY name ASC');
+  return rows;
+}
+
+export async function getForumThreads({ query = '', categoryId = '' } = {}) {
+  const db = await getDatabase();
+  const safeQuery = String(query || '').trim().toLowerCase();
+  const safeCategory = Number(categoryId);
+  const filters = ["t.status = 'approved'", 't.isapproved = TRUE'];
+  const params = [];
+  if (Number.isInteger(safeCategory) && safeCategory > 0) {
+    params.push(safeCategory);
+    filters.push(`t.categoryid = $${params.length}`);
+  }
+  if (safeQuery) {
+    params.push(`%${safeQuery}%`);
+    params.push(`%${safeQuery}%`);
+    params.push(`%${safeQuery}%`);
+    filters.push(`(LOWER(t.title) LIKE $${params.length - 2} OR LOWER(c.name) LIKE $${params.length - 1} OR LOWER(t.searchvector) LIKE $${params.length})`);
+  }
+  const sql = `
+    SELECT t.id,
+           t.title,
+           t.text,
+           t.keywords,
+           t.createdat,
+           t.authorname,
+           c.name AS category,
+           COUNT(r.id) AS replycount
+    FROM forum_threads t
+    LEFT JOIN forum_categories c ON c.id = t.categoryid
+    LEFT JOIN forum_replies r ON r.threadid = t.id
+    WHERE ${filters.join(' AND ')}
+    GROUP BY t.id, c.name
+    ORDER BY t.createdat DESC
+  `;
+  const { rows } = await db.query(sql, params);
+  return rows.map((row) => ({
+    ...row,
+    keywords: normalizeKeywords(row.keywords),
+    replyCount: Number(row.replyCount || 0),
+  }));
+}
+
+export async function getForumThread(threadId) {
+  const db = await getDatabase();
+  const thread = await one(db, `
+    SELECT t.id, t.title, t.text, t.keywords, t.createdat, t.authorname, c.name AS category
+    FROM forum_threads t
+    LEFT JOIN forum_categories c ON c.id = t.categoryid
+    WHERE t.id = ? AND t.status = 'approved' AND t.isapproved = TRUE
+  `, [Number(threadId)]);
+  if (!thread) {
+    const error = new Error('אשכול לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const replies = (await db.query('SELECT id, text, authorname, createdat FROM forum_replies WHERE threadid = ? ORDER BY createdat ASC', [Number(threadId)])).rows;
+  return {
+    thread: {
+      ...thread,
+      keywords: normalizeKeywords(thread.keywords),
+    },
+    replies,
+  };
+}
+
+export async function createForumThread({ title, text, categoryId, keywords, userEmail }) {
+  const db = await getDatabase();
+  const safeTitle = String(title || '').trim();
+  const safeText = String(text || '').trim();
+  const safeCategoryId = Number(categoryId);
+  const keywordList = Array.isArray(keywords) ? keywords.slice(0, 3).map((value) => String(value || '').trim()).filter(Boolean) : normalizeKeywords(keywords);
+  if (!safeTitle || !safeText || !Number.isInteger(safeCategoryId) || safeCategoryId <= 0) {
+    const error = new Error('יש למלא כותרת, קטגוריה ותוכן אשכול');
+    error.statusCode = 400;
+    throw error;
+  }
+  const user = await findUserByEmail(String(userEmail || '').trim().toLowerCase());
+  if (!user) {
+    const error = new Error('יש להתחבר כדי לפתוח אשכול');
+    error.statusCode = 401;
+    throw error;
+  }
+  const blocked = await getForumActiveBlockByUserId(user.id);
+  if (blocked) {
+    const error = new Error('החשבון חסום מכתיבה בפורום');
+    error.statusCode = 403;
+    throw error;
+  }
+  const authorName = buildForumDisplayName(user.name.split(' ')[0], user.name.split(' ').slice(1).join(' '));
+  const searchVector = `${safeTitle} ${safeText} ${keywordList.join(' ')}`.toLowerCase();
+  const thread = await one(db, `
+    INSERT INTO forum_threads (title, text, categoryid, authorid, authorname, keywords, searchvector, status, isapproved)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', FALSE)
+    RETURNING *
+  `, [safeTitle, safeText, safeCategoryId, user.id, authorName, keywordList.join(','), searchVector]);
+  return thread;
+}
+
+export async function createForumReply({ threadId, text, userEmail }) {
+  const db = await getDatabase();
+  const safeThreadId = Number(threadId);
+  const safeText = String(text || '').trim();
+  if (!Number.isInteger(safeThreadId) || safeThreadId <= 0 || !safeText) {
+    const error = new Error('יש למלא תגובה תקינה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const thread = await one(db, "SELECT id FROM forum_threads WHERE id = ? AND status = 'approved'", [safeThreadId]);
+  if (!thread) {
+    const error = new Error('אשכול לא זמין לתגובה');
+    error.statusCode = 404;
+    throw error;
+  }
+  const user = await findUserByEmail(String(userEmail || '').trim().toLowerCase());
+  if (!user) {
+    const error = new Error('יש להתחבר כדי להגיב בפורום');
+    error.statusCode = 401;
+    throw error;
+  }
+  const blocked = await getForumActiveBlockByUserId(user.id);
+  if (blocked) {
+    const error = new Error('החשבון חסום מכתיבה בפורום');
+    error.statusCode = 403;
+    throw error;
+  }
+  const authorName = buildForumDisplayName(user.name.split(' ')[0], user.name.split(' ').slice(1).join(' '));
+  return one(db, 'INSERT INTO forum_replies (threadid, authorid, authorname, text) VALUES (?, ?, ?, ?) RETURNING *', [safeThreadId, user.id, authorName, safeText]);
+}
+
+export async function getForumActiveBlockByUserId(userId) {
+  const db = await getDatabase();
+  const { rows } = await db.query(`
+    SELECT *
+    FROM forum_blocks
+    WHERE userid = $1
+      AND cancelledat IS NULL
+      AND (blocktype = 'permanent' OR endsat IS NULL OR endsat > CURRENT_TIMESTAMP)
+    ORDER BY createdat DESC
+    LIMIT 1
+  `, [Number(userId)]);
+  return rows[0] || null;
+}
+
+export async function getForumActiveBlockByEmail(userEmail) {
+  const user = await findUserByEmail(String(userEmail || '').trim().toLowerCase());
+  if (!user) {
+    return null;
+  }
+  return getForumActiveBlockByUserId(user.id);
+}
+
+export async function getCommunityContent() {
+  const db = await getDatabase();
+  const content = (await db.query('SELECT * FROM community_content_items WHERE isactive = TRUE ORDER BY orderno ASC, publishedat DESC')).rows;
+  const archive = (await db.query(`
+    SELECT p.id, p.name, p.imagelink, p.targetprice, p.closesat, g.title AS grouptitle
+    FROM purchase_group_products p
+    JOIN purchase_groups g ON g.id = p.groupid
+    WHERE p.status IN ('closed', 'archived') OR g.status = 'closed'
+    ORDER BY p.closesat DESC NULLS LAST, p.id DESC
+  `)).rows;
+  return { content, archive };
+}
+
+export async function getOpenGroupProducts() {
+  const db = await getDatabase();
+  const { rows } = await db.query(`
+    SELECT p.id,
+           p.productid,
+           p.name,
+           p.imagelink,
+           p.targetprice,
+           p.maxquantity,
+           p.currentquantity,
+           p.opensat,
+           p.closesat,
+           p.status,
+           g.id AS groupid,
+           g.title AS grouptitle,
+           g.status AS groupstatus
+    FROM purchase_group_products p
+    JOIN purchase_groups g ON g.id = p.groupid
+    WHERE p.status = 'open' AND g.status = 'open'
+    ORDER BY p.closesat ASC NULLS LAST, p.id DESC
+  `);
+  return rows;
+}
+
+export async function getCommunityOpenGroups() {
+  const db = await getDatabase();
+  const { rows } = await db.query(`
+    SELECT g.id,
+           g.title,
+           g.category,
+           g.region,
+           g.supplier,
+           g.closesat,
+           g.inventory,
+           g.targetprice,
+           g.status,
+           COUNT(p.id) FILTER (WHERE p.status = 'open') AS productcount
+    FROM purchase_groups g
+    LEFT JOIN purchase_group_products p ON p.groupid = g.id
+    WHERE g.status = 'open'
+    GROUP BY g.id
+    ORDER BY g.createdat DESC
+  `);
+  return rows.map((row) => ({ ...row, productCount: Number(row.productCount || 0) }));
+}
+
+export async function getPurchaseProductForCheckout(productId) {
+  const db = await getDatabase();
+  const safeProductId = Number(productId);
+  if (!Number.isInteger(safeProductId) || safeProductId <= 0) {
+    const error = new Error('מוצר רכישה לא תקין');
+    error.statusCode = 400;
+    throw error;
+  }
+  const product = await one(db, `
+    SELECT p.*, g.status AS groupstatus
+    FROM purchase_group_products p
+    JOIN purchase_groups g ON g.id = p.groupid
+    WHERE p.id = ?
+  `, [safeProductId]);
+  if (!product || product.status !== 'open' || product.groupStatus !== 'open') {
+    const error = new Error('המוצר אינו זמין לרכישה');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (Number(product.maxQuantity || 0) > 0 && Number(product.currentQuantity || 0) >= Number(product.maxQuantity)) {
+    const error = new Error('המלאי למוצר זה הסתיים');
+    error.statusCode = 409;
+    throw error;
+  }
+  return product;
+}
+
+export async function createPurchaseGroupOrder({
+  productId,
+  userEmail,
+  buyerName,
+  buyerPhone,
+  buyerEmail,
+  paymentReference,
+  paymentStatus = 'paid',
+  gatewayProvider = 'demo',
+  gatewayTransactionId = '',
+  cardLast4 = '',
+  cardHolderName = '',
+  cardExpMonth = '',
+  cardExpYear = '',
+}) {
+  const db = await getDatabase();
+  const safeUserEmail = String(userEmail || '').trim().toLowerCase();
+  const safeBuyerName = String(buyerName || '').trim();
+  const safeBuyerPhone = String(buyerPhone || '').trim();
+  const safeBuyerEmail = String(buyerEmail || '').trim().toLowerCase();
+  if (!safeUserEmail || !safeBuyerName || !safeBuyerPhone || !safeBuyerEmail) {
+    const error = new Error('פרטי רכישה חסרים');
+    error.statusCode = 400;
+    throw error;
+  }
+  const user = await findUserByEmail(safeUserEmail);
+  if (!user) {
+    const error = new Error('יש להתחבר כדי לבצע רכישה');
+    error.statusCode = 401;
+    throw error;
+  }
+  const product = await getPurchaseProductForCheckout(productId);
+  const order = await one(db, `
+    INSERT INTO purchase_group_orders (productid, useremail, buyername, buyerphone, buyeremail, cardlast4, cardholdername, cardexpmonth, cardexpyear, gatewayprovider, gatewaytransactionid, paymentreference, paymentstatus, amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING *
+  `, [
+    Number(productId),
+    safeUserEmail,
+    safeBuyerName,
+    safeBuyerPhone,
+    safeBuyerEmail,
+    String(cardLast4 || ''),
+    String(cardHolderName || ''),
+    String(cardExpMonth || ''),
+    String(cardExpYear || ''),
+    String(gatewayProvider || 'demo'),
+    String(gatewayTransactionId || ''),
+    String(paymentReference || `demo-${Date.now()}`),
+    String(paymentStatus || 'paid'),
+    Number(product.targetPrice || 0),
+  ]);
+  await db.query('UPDATE purchase_group_products SET currentquantity = currentquantity + 1 WHERE id = ?', [safeProductId]);
+  return {
+    order,
+    product,
+  };
+}
+
+export async function getCurrentVotingRound() {
+  const db = await getDatabase();
+  let round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+  if (!round) {
+    round = await one(db, 'SELECT * FROM voting_rounds ORDER BY id DESC LIMIT 1');
+  }
+  if (!round) {
+    return { round: null, candidates: [], totals: [], selectedOptionId: null };
+  }
+  const candidates = (await db.query('SELECT optionid, name, imagelink, currentprice FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [round.id])).rows;
+  const totals = (await db.query('SELECT optionid, COUNT(*) AS count FROM voting_votes WHERE roundid = ? GROUP BY optionid', [round.id])).rows;
+  return { round, candidates, totals, selectedOptionId: null };
+}
+
+export async function getVotingState(userEmail) {
+  const db = await getDatabase();
+  const base = await getCurrentVotingRound();
+  if (!base.round) {
+    return base;
+  }
+  const setting = await one(db, 'SELECT value FROM admin_settings WHERE key = ?', ['votingOpen']);
+  const votingWindowOpen = (setting?.value || '1') === '1';
+  const now = new Date();
+  const roundEnded = base.round.endsAt ? new Date(base.round.endsAt) <= now : false;
+  if (roundEnded && base.round.status === 'open') {
+    await db.query("UPDATE voting_rounds SET status = 'closed' WHERE id = ?", [base.round.id]);
+    base.round.status = 'closed';
+  }
+  base.votingWindowOpen = votingWindowOpen;
+  base.votingOpen = votingWindowOpen && base.round.status === 'open' && !roundEnded;
+  if (userEmail) {
+    const selected = await one(db, 'SELECT optionid FROM voting_votes WHERE roundid = ? AND useremail = ?', [base.round.id, String(userEmail).trim().toLowerCase()]);
+    base.selectedOptionId = selected?.optionId || null;
+  }
+  return base;
+}
+
+export async function castUserVote({ optionId, userEmail }) {
+  const db = await getDatabase();
+  const safeOption = String(optionId || '').trim();
+  const safeEmail = String(userEmail || '').trim().toLowerCase();
+  if (!safeOption || !safeEmail) {
+    const error = new Error('נתוני הצבעה חסרים');
+    error.statusCode = 400;
+    throw error;
+  }
+  const user = await findUserByEmail(safeEmail);
+  if (!user) {
+    const error = new Error('יש להתחבר כדי להצביע למוצר');
+    error.statusCode = 401;
+    throw error;
+  }
+  const state = await getVotingState(safeEmail);
+  if (!state.round) {
+    const error = new Error('אין סבב הצבעה פעיל');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (!state.votingOpen) {
+    const error = new Error(state.votingWindowOpen ? 'ההצבעה נסגרה ואינה זמינה לשינויים' : 'חלון ההצבעה סגור כרגע על ידי מנהל');
+    error.statusCode = 403;
+    throw error;
+  }
+  const candidate = await one(db, 'SELECT 1 FROM voting_candidates WHERE roundid = ? AND optionid = ?', [state.round.id, safeOption]);
+  if (!candidate) {
+    const error = new Error('אפשרות ההצבעה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  await db.query(`
+    INSERT INTO voting_votes (roundid, useremail, optionid)
+    VALUES ($1, $2, $3)
+    ON CONFLICT(roundid, useremail) DO UPDATE SET
+      optionid = EXCLUDED.optionid,
+      updatedat = CURRENT_TIMESTAMP
+  `, [state.round.id, safeEmail, safeOption]);
+  return getVotingState(safeEmail);
+}
+
+export async function getForumAdminQueue({ status = 'pending' } = {}) {
+  const db = await getDatabase();
+  const safeStatus = String(status || 'pending').trim();
+  const statusFilter = safeStatus === 'all' ? '' : 'WHERE t.status = $1';
+  const params = safeStatus === 'all' ? [] : [safeStatus];
+  const { rows } = await db.query(`
+    SELECT t.id, t.title, t.text, t.keywords, t.status, t.authorname, t.createdat, t.categoryid, c.name AS category
+    FROM forum_threads t
+    LEFT JOIN forum_categories c ON c.id = t.categoryid
+    ${statusFilter}
+    ORDER BY t.createdat DESC
+  `, params);
+  return rows.map((row) => ({ ...row, keywords: normalizeKeywords(row.keywords) }));
+}
+
+export async function updateForumThreadStatus({ threadId, status, adminEmail }) {
+  const db = await getDatabase();
+  const safeThreadId = Number(threadId);
+  const safeStatus = status ? String(status).trim() : null;
+  if (!Number.isInteger(safeThreadId) || safeThreadId <= 0) {
+    const error = new Error('עדכון סטטוס אשכול לא תקין');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (safeStatus && !['pending', 'approved', 'rejected', 'deleted'].includes(safeStatus)) {
+    const error = new Error('סטטוס אשכול לא נתמך');
+    error.statusCode = 400;
+    throw error;
+  }
+  const current = await one(db, 'SELECT * FROM forum_threads WHERE id = ?', [safeThreadId]);
+  if (!current) {
+    const error = new Error('אשכול לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const nextTitle = String(arguments[0]?.title ?? current.title).trim();
+  const nextText = String(arguments[0]?.text ?? current.text).trim();
+  const nextCategoryId = Number(arguments[0]?.categoryId ?? current.categoryId);
+  const nextKeywords = Array.isArray(arguments[0]?.keywords)
+    ? arguments[0].keywords.slice(0, 3).map((item) => String(item || '').trim()).filter(Boolean)
+    : normalizeKeywords(arguments[0]?.keywords ?? current.keywords);
+  const nextStatus = safeStatus || current.status;
+  const searchVector = `${nextTitle} ${nextText} ${nextKeywords.join(' ')}`.toLowerCase();
+  const updated = await one(db, `
+    UPDATE forum_threads
+    SET title = ?,
+        text = ?,
+        categoryid = ?,
+        keywords = ?,
+        searchvector = ?,
+        status = ?,
+        isapproved = ?,
+        approvedat = CASE WHEN ? = 'approved' THEN CURRENT_TIMESTAMP ELSE approvedat END,
+        approvedby = CASE WHEN ? = 'approved' THEN ? ELSE approvedby END
+    WHERE id = ?
+    RETURNING *
+  `, [
+    nextTitle,
+    nextText,
+    nextCategoryId,
+    nextKeywords.join(','),
+    searchVector,
+    nextStatus,
+    nextStatus === 'approved',
+    nextStatus,
+    nextStatus,
+    adminEmail || '',
+    safeThreadId,
+  ]);
+  return updated;
+}
+
+export async function removeForumReply(replyId) {
+  const db = await getDatabase();
+  return one(db, 'DELETE FROM forum_replies WHERE id = ? RETURNING id', [Number(replyId)]);
+}
+
+export async function createForumBlock({ userId, blockType, startsAt, endsAt, reasonText = '' }) {
+  const db = await getDatabase();
+  const safeUserId = Number(userId);
+  const safeType = String(blockType || '').trim();
+  if (!Number.isInteger(safeUserId) || safeUserId <= 0 || !['temporary', 'permanent'].includes(safeType)) {
+    const error = new Error('נתוני חסימה לא תקינים');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (safeType === 'temporary' && !endsAt) {
+    const error = new Error('לחסימה זמנית יש להגדיר תאריך סיום');
+    error.statusCode = 400;
+    throw error;
+  }
+  return one(db, `
+    INSERT INTO forum_blocks (userid, blocktype, startsat, endsat, reasontext)
+    VALUES (?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?)
+    RETURNING *
+  `, [safeUserId, safeType, startsAt || null, safeType === 'temporary' ? endsAt : null, String(reasonText || '')]);
+}
+
+export async function cancelForumBlock(blockId, cancelledBy) {
+  const db = await getDatabase();
+  return one(db, 'UPDATE forum_blocks SET cancelledat = CURRENT_TIMESTAMP, cancelledby = ? WHERE id = ? RETURNING *', [String(cancelledBy || ''), Number(blockId)]);
+}
+
+export async function updateForumBlock(blockId, payload = {}) {
+  const db = await getDatabase();
+  const safeBlockId = Number(blockId);
+  const current = await one(db, 'SELECT * FROM forum_blocks WHERE id = ?', [safeBlockId]);
+  if (!current) {
+    const error = new Error('חסימה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  const nextType = String(payload.blockType ?? current.blockType).trim();
+  if (!['temporary', 'permanent'].includes(nextType)) {
+    const error = new Error('סוג חסימה לא תקין');
+    error.statusCode = 400;
+    throw error;
+  }
+  const nextEndsAt = nextType === 'temporary' ? (payload.endsAt ?? current.endsAt) : null;
+  if (nextType === 'temporary' && !nextEndsAt) {
+    const error = new Error('לחסימה זמנית יש להגדיר תאריך סיום');
+    error.statusCode = 400;
+    throw error;
+  }
+  const nextReason = String(payload.reasonText ?? current.reasonText ?? '').trim();
+  return one(db, `
+    UPDATE forum_blocks
+    SET blocktype = ?,
+        endsat = ?,
+        reasontext = ?
+    WHERE id = ?
+    RETURNING *
+  `, [nextType, nextEndsAt, nextReason, safeBlockId]);
+}
+
+export async function getForumBlocks() {
+  const db = await getDatabase();
+  const { rows } = await db.query(`
+    SELECT b.*, u.name AS username, u.email AS useremail
+    FROM forum_blocks b
+    JOIN users u ON u.id = b.userid
+    ORDER BY b.createdat DESC
+  `);
+  return rows;
+}
+
+export async function getCommunityContentAdmin() {
+  const db = await getDatabase();
+  return (await db.query('SELECT * FROM community_content_items ORDER BY orderno ASC, id DESC')).rows;
+}
+
+export async function createCommunityContentItem({ itemType, title, text, imageLink = '', orderNo = 0, isActive = true }) {
+  const db = await getDatabase();
+  return one(db, 'INSERT INTO community_content_items (itemtype, title, text, imagelink, orderno, isactive) VALUES (?, ?, ?, ?, ?, ?) RETURNING *', [itemType, title, text, imageLink, Number(orderNo || 0), Boolean(isActive)]);
+}
+
+export async function updateCommunityContentItem(itemId, payload = {}) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM community_content_items WHERE id = ?', [Number(itemId)]);
+  if (!current) {
+    const error = new Error('פריט תוכן לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    itemType: payload.itemType ?? current.itemType,
+    title: payload.title ?? current.title,
+    text: payload.text ?? current.text,
+    imageLink: payload.imageLink ?? current.imageLink,
+    orderNo: payload.orderNo ?? current.orderNo,
+    isActive: typeof payload.isActive === 'boolean' ? payload.isActive : current.isActive,
+  };
+  return one(db, 'UPDATE community_content_items SET itemtype = ?, title = ?, text = ?, imagelink = ?, orderno = ?, isactive = ? WHERE id = ? RETURNING *', [next.itemType, next.title, next.text, next.imageLink, Number(next.orderNo), Boolean(next.isActive), Number(itemId)]);
+}
+
+export async function getPurchaseGroupProducts(groupId) {
+  const db = await getDatabase();
+  const safeGroupId = Number(groupId);
+  const hasFilter = Number.isInteger(safeGroupId) && safeGroupId > 0;
+  const sql = hasFilter
+    ? 'SELECT * FROM purchase_group_products WHERE groupid = ? ORDER BY createdat DESC'
+    : 'SELECT * FROM purchase_group_products ORDER BY createdat DESC';
+  const params = hasFilter ? [safeGroupId] : [];
+  return (await db.query(sql, params)).rows;
+}
+
+export async function createPurchaseGroupProduct({ groupId, productId, name, imageLink = '', targetPrice, maxQuantity = 0, opensAt = null, closesAt = null, status = 'open' }) {
+  const db = await getDatabase();
+  return one(db, `
+    INSERT INTO purchase_group_products (groupid, productid, name, imagelink, targetprice, maxquantity, opensat, closesat, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING *
+  `, [Number(groupId), String(productId || '').trim(), String(name || '').trim(), String(imageLink || '').trim(), Number(targetPrice || 0), Number(maxQuantity || 0), opensAt, closesAt, String(status || 'open')]);
+}
+
+export async function updatePurchaseGroupProduct(productRowId, payload = {}) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM purchase_group_products WHERE id = ?', [Number(productRowId)]);
+  if (!current) {
+    const error = new Error('מוצר קבוצת רכישה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    productId: payload.productId ?? current.productId,
+    name: payload.name ?? current.name,
+    imageLink: payload.imageLink ?? current.imageLink,
+    targetPrice: payload.targetPrice ?? current.targetPrice,
+    maxQuantity: payload.maxQuantity ?? current.maxQuantity,
+    opensAt: payload.opensAt ?? current.opensAt,
+    closesAt: payload.closesAt ?? current.closesAt,
+    status: payload.status ?? current.status,
+  };
+  return one(db, 'UPDATE purchase_group_products SET productid = ?, name = ?, imagelink = ?, targetprice = ?, maxquantity = ?, opensat = ?, closesat = ?, status = ? WHERE id = ? RETURNING *', [String(next.productId || '').trim(), next.name, next.imageLink, Number(next.targetPrice), Number(next.maxQuantity), next.opensAt, next.closesAt, next.status, Number(productRowId)]);
+}
+
+export async function deletePurchaseGroupProduct(productRowId) {
+  const db = await getDatabase();
+  const safeId = Number(productRowId);
+  const current = await one(db, 'SELECT * FROM purchase_group_products WHERE id = ?', [safeId]);
+  if (!current) {
+    const error = new Error('מוצר קבוצת רכישה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const hasOrders = await one(db, 'SELECT COUNT(*)::INTEGER AS count FROM purchase_group_orders WHERE productid = ?', [safeId]);
+  if (Number(hasOrders?.count || 0) > 0) {
+    const error = new Error('לא ניתן למחוק מוצר שכבר בוצעו עבורו הזמנות');
+    error.statusCode = 409;
+    throw error;
+  }
+  await db.query('DELETE FROM purchase_group_products WHERE id = ?', [safeId]);
+  return { id: safeId, deleted: true };
+}

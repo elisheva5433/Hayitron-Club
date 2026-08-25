@@ -19,6 +19,20 @@ import {
   updateBannerStatus,
   updatePurchaseGroup,
   updateUserStatus,
+  createCommunityContentItem,
+  createForumBlock,
+  createPurchaseGroupProduct,
+  deletePurchaseGroupProduct,
+  getCommunityContentAdmin,
+  getForumAdminQueue,
+  getForumBlocks,
+  getPurchaseGroupProducts,
+  removeForumReply,
+  updateCommunityContentItem,
+  updateForumThreadStatus,
+  updatePurchaseGroupProduct,
+  cancelForumBlock,
+  updateForumBlock,
 } from '../services/userService.js';
 import { sendBulkBroadcast } from '../services/emailService.js';
 
@@ -232,4 +246,186 @@ export async function updatePurchaseGroupController(req, res) {
 export async function auditLogsController(req, res) {
   const limit = req.query.limit;
   res.json({ logs: await getAuditLogs(limit) });
+}
+
+export async function forumQueueController(req, res) {
+  const status = String(req.query.status || 'pending');
+  res.json({ threads: await getForumAdminQueue({ status }) });
+}
+
+export async function forumThreadStatusController(req, res) {
+  try {
+    const thread = await updateForumThreadStatus({
+      threadId: req.params.threadId,
+      status: req.body.status,
+      adminEmail: req.adminUser.email,
+    });
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'FORUM_THREAD_STATUS_UPDATE',
+      entityType: 'forum_thread',
+      entityId: req.params.threadId,
+      details: { status: req.body.status },
+    });
+    res.json({ thread });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון אשכול' });
+  }
+}
+
+export async function forumDeleteReplyController(req, res) {
+  try {
+    const removed = await removeForumReply(req.params.replyId);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'FORUM_REPLY_DELETE',
+      entityType: 'forum_reply',
+      entityId: req.params.replyId,
+      details: {},
+    });
+    res.json({ removed });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת תגובה' });
+  }
+}
+
+export async function forumBlocksController(req, res) {
+  res.json({ blocks: await getForumBlocks() });
+}
+
+export async function createForumBlockController(req, res) {
+  try {
+    const block = await createForumBlock(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'FORUM_BLOCK_CREATE',
+      entityType: 'forum_block',
+      entityId: block.id,
+      details: req.body,
+    });
+    res.status(201).json({ block });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת חסימה' });
+  }
+}
+
+export async function cancelForumBlockController(req, res) {
+  try {
+    const block = await cancelForumBlock(req.params.blockId, req.adminUser.email);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'FORUM_BLOCK_CANCEL',
+      entityType: 'forum_block',
+      entityId: req.params.blockId,
+      details: {},
+    });
+    res.json({ block });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בביטול חסימה' });
+  }
+}
+
+export async function updateForumBlockController(req, res) {
+  try {
+    const block = await updateForumBlock(req.params.blockId, req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'FORUM_BLOCK_UPDATE',
+      entityType: 'forum_block',
+      entityId: req.params.blockId,
+      details: req.body,
+    });
+    res.json({ block });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון חסימה' });
+  }
+}
+
+export async function communityContentAdminController(req, res) {
+  res.json({ items: await getCommunityContentAdmin() });
+}
+
+export async function createCommunityContentItemController(req, res) {
+  try {
+    const item = await createCommunityContentItem(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'COMMUNITY_CONTENT_CREATE',
+      entityType: 'community_content_item',
+      entityId: item.id,
+      details: { itemType: item.itemType, title: item.title },
+    });
+    res.status(201).json({ item });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת תוכן קהילתי' });
+  }
+}
+
+export async function updateCommunityContentItemController(req, res) {
+  try {
+    const item = await updateCommunityContentItem(req.params.itemId, req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'COMMUNITY_CONTENT_UPDATE',
+      entityType: 'community_content_item',
+      entityId: req.params.itemId,
+      details: req.body,
+    });
+    res.json({ item });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון תוכן קהילתי' });
+  }
+}
+
+export async function purchaseGroupProductsController(req, res) {
+  const groupId = req.query.groupId;
+  res.json({ products: await getPurchaseGroupProducts(groupId) });
+}
+
+export async function createPurchaseGroupProductController(req, res) {
+  try {
+    const product = await createPurchaseGroupProduct(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'PURCHASE_GROUP_PRODUCT_CREATE',
+      entityType: 'purchase_group_product',
+      entityId: product.id,
+      details: req.body,
+    });
+    res.status(201).json({ product });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת מוצר קבוצת רכישה' });
+  }
+}
+
+export async function updatePurchaseGroupProductController(req, res) {
+  try {
+    const product = await updatePurchaseGroupProduct(req.params.productRowId, req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'PURCHASE_GROUP_PRODUCT_UPDATE',
+      entityType: 'purchase_group_product',
+      entityId: req.params.productRowId,
+      details: req.body,
+    });
+    res.json({ product });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון מוצר קבוצת רכישה' });
+  }
+}
+
+export async function deletePurchaseGroupProductController(req, res) {
+  try {
+    const removed = await deletePurchaseGroupProduct(req.params.productRowId);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'PURCHASE_GROUP_PRODUCT_DELETE',
+      entityType: 'purchase_group_product',
+      entityId: req.params.productRowId,
+      details: {},
+    });
+    res.json({ removed });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת מוצר קבוצת רכישה' });
+  }
 }

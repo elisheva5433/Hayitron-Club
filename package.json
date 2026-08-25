@@ -9,6 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test --test-concurrency=1",
+    "test:ui": "vitest run",
+    "test:ui:watch": "vitest",
     "logos:localize": "node scripts/localize-logos.mjs",
     "logos:assert-local": "node scripts/assert-local-logos.mjs"
   },
@@ -28,7 +30,12 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.6",
     "@vitejs/plugin-react": "^4.3.0",
-    "vite": "^5.4.10"
+    "jsdom": "^30.0.1",
+    "vite": "^5.4.10",
+    "vitest": "^4.1.11"
   }
 }

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useAdminAuth } from '../context/AdminAuthContext';
 
 function PersonalPage() {
   const { member, transactions, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout } = useAuth();
+  const { isAdminAuthenticated, logout: logoutAdmin } = useAdminAuth();
   const [formMode, setFormMode] = useState('login');
   const [amount, setAmount] = useState('');
   const [showTopup, setShowTopup] = useState(false);
@@ -109,7 +111,7 @@ function PersonalPage() {
                   )}
                 </div>
 
-                <button className="btn-ghost" style={{ width: '100%' }} onClick={logout} type="button">התנתקות</button>
+                <button className="btn-ghost" style={{ width: '100%' }} onClick={() => { logout(); if (isAdminAuthenticated) logoutAdmin(); }} type="button">התנתקות</button>
               </div>
 
               <div>

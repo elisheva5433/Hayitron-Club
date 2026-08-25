@@ -50,6 +50,24 @@ app.post('/api/chat', async (req, res) => {
 
 import { getDatabase } from './src/backend/db/database.js';
 import { findUserByEmail } from './src/backend/services/userService.js';
+import {
+  castUserVote,
+  createForumReply,
+  createForumThread,
+  createPurchaseGroupOrder,
+  getCommunityAnnouncements,
+  getCommunityContent,
+  getCommunityOpenGroups,
+  getForumActiveBlockByEmail,
+  getForumCategories,
+  getForumThread,
+  getForumThreads,
+  getOpenGroupProducts,
+  getPurchaseProductForCheckout,
+  getVotingState,
+} from './src/backend/services/userService.js';
+import { sendCardOrderConfirmation } from './src/backend/services/emailService.js';
+import { chargeCreditCard } from './src/backend/services/paymentGatewayService.js';
 
 app.get('/api/users', (req, res) => {
   res.json({ users: [] });
@@ -57,19 +75,18 @@ app.get('/api/users', (req, res) => {
 
 app.get('/api/votes', async (req, res) => {
   try {
-    const db = await getDatabase();
-    const month = new Date().toISOString().slice(0, 7);
-    const { rows } = await db.query(`
-      SELECT optionId, COUNT(*) AS count
-      FROM member_votes
-      WHERE month = $1
-      GROUP BY optionId
-    `, [month]);
     const userEmail = String(req.query.userEmail || '').trim().toLowerCase();
-    const selection = userEmail
-      ? (await db.query('SELECT optionid AS "optionId" FROM member_votes WHERE month = $1 AND useremail = $2', [month, userEmail])).rows[0]
-      : null;
-    res.json({ votes: rows, month, selectedOptionId: selection?.optionId || null });
+    const state = await getVotingState(userEmail);
+    const month = new Date().toISOString().slice(0, 7);
+    res.json({
+      votes: state.totals.map((item) => ({ optionId: item.optionId, count: Number(item.count || 0) })),
+      month,
+      selectedOptionId: state.selectedOptionId,
+      round: state.round,
+      candidates: state.candidates,
+      votingOpen: state.votingOpen,
+      votingWindowOpen: state.votingWindowOpen,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -77,27 +94,151 @@ app.get('/api/votes', async (req, res) => {
 
 app.post('/api/votes', async (req, res) => {
   try {
-    const db = await getDatabase();
-    const optionId = String(req.body.optionId || '').trim();
-    const userEmail = String(req.body.userEmail || '').trim().toLowerCase();
-    if (!optionId || !userEmail || !(await findUserByEmail(userEmail))) {
-      return res.status(400).json({ error: 'יש להתחבר כדי להצביע למוצר' });
-    }
+    const state = await castUserVote(req.body);
     const month = new Date().toISOString().slice(0, 7);
-    await db.query(`
-      INSERT INTO member_votes (month, userEmail, optionId)
-      VALUES ($1, $2, $3)
-      ON CONFLICT(month, userEmail) DO UPDATE SET
-        optionId = EXCLUDED.optionId,
-        updatedAt = CURRENT_TIMESTAMP
-    `, [month, userEmail, optionId]);
-    const { rows } = await db.query(`
-      SELECT optionId, COUNT(*) AS count
-      FROM member_votes
-      WHERE month = $1
-      GROUP BY optionId
-    `, [month]);
-    res.json({ votes: rows, month, selectedOptionId: optionId });
+    res.json({
+      votes: state.totals.map((item) => ({ optionId: item.optionId, count: Number(item.count || 0) })),
+      month,
+      selectedOptionId: state.selectedOptionId,
+      round: state.round,
+      candidates: state.candidates,
+      votingOpen: state.votingOpen,
+      votingWindowOpen: state.votingWindowOpen,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/announcements', async (req, res) => {
+  try {
+    res.json({ announcements: await getCommunityAnnouncements() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/forum/categories', async (req, res) => {
+  try {
+    res.json({ categories: await getForumCategories() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/forum/threads', async (req, res) => {
+  try {
+    const { q = '', categoryId = '' } = req.query;
+    res.json({ threads: await getForumThreads({ query: q, categoryId }) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/forum/threads/:threadId', async (req, res) => {
+  try {
+    res.json(await getForumThread(req.params.threadId));
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/community/forum/threads', async (req, res) => {
+  try {
+    const thread = await createForumThread(req.body);
+    res.status(201).json({ thread });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/community/forum/threads/:threadId/replies', async (req, res) => {
+  try {
+    const reply = await createForumReply({
+      threadId: req.params.threadId,
+      text: req.body.text,
+      userEmail: req.body.userEmail,
+    });
+    res.status(201).json({ reply });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/forum/block-status', async (req, res) => {
+  try {
+    const userEmail = String(req.query.userEmail || '').trim().toLowerCase();
+    if (!userEmail) {
+      return res.json({ blocked: false, block: null });
+    }
+    const block = await getForumActiveBlockByEmail(userEmail);
+    return res.json({ blocked: Boolean(block), block });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/purchase-products', async (req, res) => {
+  try {
+    res.json({ products: await getOpenGroupProducts() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/purchase-groups', async (req, res) => {
+  try {
+    res.json({ groups: await getCommunityOpenGroups() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/community/purchase-products/:productId/checkout', async (req, res) => {
+  try {
+    const checkoutProduct = await getPurchaseProductForCheckout(req.params.productId);
+    const payment = await chargeCreditCard({
+      amount: Number(checkoutProduct.targetPrice || 0),
+      card: req.body.card,
+      buyer: {
+        name: req.body.buyerName,
+        email: req.body.buyerEmail,
+        phone: req.body.buyerPhone,
+      },
+    });
+
+    const { order, product } = await createPurchaseGroupOrder({
+      productId: req.params.productId,
+      userEmail: req.body.userEmail,
+      buyerName: req.body.buyerName,
+      buyerPhone: req.body.buyerPhone,
+      buyerEmail: req.body.buyerEmail,
+      paymentReference: payment.reference,
+      paymentStatus: 'paid',
+      gatewayProvider: payment.provider,
+      gatewayTransactionId: payment.transactionId,
+      cardLast4: payment.cardLast4,
+      cardHolderName: payment.cardHolderName,
+      cardExpMonth: payment.expMonth,
+      cardExpYear: payment.expYear,
+    });
+    sendCardOrderConfirmation({
+      purchaserName: order.buyerName,
+      purchaserEmail: order.buyerEmail,
+      cardHolderName: order.cardHolderName || order.buyerName,
+      cardNumber: `**** **** **** ${order.cardLast4 || '0000'}`,
+      cardTitle: `קבוצת רכישה: ${product.name}`,
+      totalAmount: order.amount,
+    }).catch(() => {});
+    res.status(201).json({ order, product, payment: { provider: payment.provider, reference: payment.reference } });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/community/content', async (req, res) => {
+  try {
+    res.json(await getCommunityContent());
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

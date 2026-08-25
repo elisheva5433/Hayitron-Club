@@ -187,3 +187,143 @@ export async function createCommunityPost(payload) {
     body: JSON.stringify(payload),
   });
 }
+
+export async function getCommunityAnnouncements() {
+  return request('/api/community/announcements', { method: 'GET' });
+}
+
+export async function getForumCategories() {
+  return request('/api/community/forum/categories', { method: 'GET' });
+}
+
+export async function getForumThreads({ query = '', categoryId = '' } = {}) {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (categoryId) params.set('categoryId', String(categoryId));
+  return request(`/api/community/forum/threads${params.toString() ? `?${params.toString()}` : ''}`, { method: 'GET' });
+}
+
+export async function getForumThread(threadId) {
+  return request(`/api/community/forum/threads/${encodeURIComponent(threadId)}`, { method: 'GET' });
+}
+
+export async function createForumThread(payload) {
+  return request('/api/community/forum/threads', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createForumReply(threadId, payload) {
+  return request(`/api/community/forum/threads/${encodeURIComponent(threadId)}/replies`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getForumBlockStatus(userEmail) {
+  const query = userEmail ? `?userEmail=${encodeURIComponent(userEmail)}` : '';
+  return request(`/api/community/forum/block-status${query}`, { method: 'GET' });
+}
+
+export async function getCommunityPurchaseProducts() {
+  return request('/api/community/purchase-products', { method: 'GET' });
+}
+
+export async function getCommunityPurchaseGroups() {
+  return request('/api/community/purchase-groups', { method: 'GET' });
+}
+
+export async function checkoutCommunityPurchaseProduct(productId, payload) {
+  return request(`/api/community/purchase-products/${encodeURIComponent(productId)}/checkout`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getCommunityContent() {
+  return request('/api/community/content', { method: 'GET' });
+}
+
+export async function getAdminForumThreads(status = 'pending') {
+  return adminRequest(`/api/admin/forum/threads?status=${encodeURIComponent(status)}`, { method: 'GET' });
+}
+
+export async function updateAdminForumThread(threadId, payload) {
+  return adminRequest(`/api/admin/forum/threads/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminForumReply(replyId) {
+  return adminRequest(`/api/admin/forum/replies/${encodeURIComponent(replyId)}`, { method: 'DELETE' });
+}
+
+export async function getAdminForumBlocks() {
+  return adminRequest('/api/admin/forum/blocks', { method: 'GET' });
+}
+
+export async function createAdminForumBlock(payload) {
+  return adminRequest('/api/admin/forum/blocks', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminForumBlock(blockId, payload) {
+  return adminRequest(`/api/admin/forum/blocks/${encodeURIComponent(blockId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelAdminForumBlock(blockId) {
+  return adminRequest(`/api/admin/forum/blocks/${encodeURIComponent(blockId)}/cancel`, {
+    method: 'PATCH',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getAdminCommunityContent() {
+  return adminRequest('/api/admin/community-content', { method: 'GET' });
+}
+
+export async function createAdminCommunityContent(payload) {
+  return adminRequest('/api/admin/community-content', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminCommunityContent(itemId, payload) {
+  return adminRequest(`/api/admin/community-content/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminPurchaseGroupProducts(groupId = '') {
+  const query = groupId ? `?groupId=${encodeURIComponent(groupId)}` : '';
+  return adminRequest(`/api/admin/purchase-group-products${query}`, { method: 'GET' });
+}
+
+export async function createAdminPurchaseGroupProduct(payload) {
+  return adminRequest('/api/admin/purchase-group-products', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminPurchaseGroupProduct(productRowId, payload) {
+  return adminRequest(`/api/admin/purchase-group-products/${encodeURIComponent(productRowId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminPurchaseGroupProduct(productRowId) {
+  return adminRequest(`/api/admin/purchase-group-products/${encodeURIComponent(productRowId)}`, {
+    method: 'DELETE',
+  });
+}

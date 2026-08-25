@@ -1,10 +1,17 @@
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import AiChat from './AiChat';
 
 function Layout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { isAdminAuthenticated, logout: logoutAdmin } = useAdminAuth();
   const showBack = pathname !== '/';
+
+  function handleAdminLogout() {
+    logoutAdmin();
+    navigate('/');
+  }
 
   return (
     <div className="app-shell">
@@ -20,8 +27,16 @@ function Layout() {
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/benefits">הטבות</NavLink>
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/business-join">הצטרפות לעסקים</NavLink>
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/community">קהילה</NavLink>
+            {isAdminAuthenticated && <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/admin">ניהול</NavLink>}
             <NavLink className={({ isActive }) => isActive ? 'active' : ''} to="/personal">אזור אישי</NavLink>
           </nav>
+          {/* Admin's own session indicator + logout — a status chip, not a nav tab, independent of the member session */}
+          {isAdminAuthenticated && (
+            <div className="admin-session-badge" title="מחובר/ת כמנהל/ת מערכת">
+              <span>מנהל</span>
+              <button type="button" onClick={handleAdminLogout} aria-label="התנתקות ממצב ניהול">✕</button>
+            </div>
+          )}
         </div>
       </header>
 

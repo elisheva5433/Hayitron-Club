@@ -15,6 +15,7 @@ import CardsPage from './pages/CardsPage';
 import BenefitsPage from './pages/BenefitsPage';
 import BenefitPartnerPage from './pages/BenefitPartnerPage';
 import CommunityPage from './pages/CommunityPage';
+import ForumThreadPage from './pages/ForumThreadPage';
 import PersonalPage from './pages/PersonalPage';
 import AdminPage from './pages/AdminPage';
 import AdminLoginPage from './pages/AdminLoginPage';
@@ -45,6 +46,7 @@ function App() {
               <Route path="/business-join" element={<BusinessJoinPage />} />
               <Route path="/benefits/:businessId" element={<BenefitPartnerPage />} />
               <Route path="/community" element={<CommunityPage />} />
+              <Route path="/community/forum/:threadId" element={<ForumThreadPage />} />
               <Route path="/admin" element={<RequireAdminAuth><AdminPage /></RequireAdminAuth>} />
               <Route path="/personal" element={<PersonalPage />} />
               <Route path="/beit-naaman" element={<BeitNaamanPage />} />
