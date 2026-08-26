@@ -21,16 +21,12 @@ import {
   updateUserStatus,
   createCommunityContentItem,
   createForumBlock,
-  createPurchaseGroupProduct,
-  deletePurchaseGroupProduct,
   getCommunityContentAdmin,
   getForumAdminQueue,
   getForumBlocks,
-  getPurchaseGroupProducts,
   removeForumReply,
   updateCommunityContentItem,
   updateForumThreadStatus,
-  updatePurchaseGroupProduct,
   cancelForumBlock,
   updateForumBlock,
 } from '../services/userService.js';
@@ -377,55 +373,4 @@ export async function updateCommunityContentItemController(req, res) {
   }
 }
 
-export async function purchaseGroupProductsController(req, res) {
-  const groupId = req.query.groupId;
-  res.json({ products: await getPurchaseGroupProducts(groupId) });
-}
 
-export async function createPurchaseGroupProductController(req, res) {
-  try {
-    const product = await createPurchaseGroupProduct(req.body);
-    await createAuditLog({
-      actorEmail: req.adminUser.email,
-      action: 'PURCHASE_GROUP_PRODUCT_CREATE',
-      entityType: 'purchase_group_product',
-      entityId: product.id,
-      details: req.body,
-    });
-    res.status(201).json({ product });
-  } catch (error) {
-    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת מוצר קבוצת רכישה' });
-  }
-}
-
-export async function updatePurchaseGroupProductController(req, res) {
-  try {
-    const product = await updatePurchaseGroupProduct(req.params.productRowId, req.body);
-    await createAuditLog({
-      actorEmail: req.adminUser.email,
-      action: 'PURCHASE_GROUP_PRODUCT_UPDATE',
-      entityType: 'purchase_group_product',
-      entityId: req.params.productRowId,
-      details: req.body,
-    });
-    res.json({ product });
-  } catch (error) {
-    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון מוצר קבוצת רכישה' });
-  }
-}
-
-export async function deletePurchaseGroupProductController(req, res) {
-  try {
-    const removed = await deletePurchaseGroupProduct(req.params.productRowId);
-    await createAuditLog({
-      actorEmail: req.adminUser.email,
-      action: 'PURCHASE_GROUP_PRODUCT_DELETE',
-      entityType: 'purchase_group_product',
-      entityId: req.params.productRowId,
-      details: {},
-    });
-    res.json({ removed });
-  } catch (error) {
-    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת מוצר קבוצת רכישה' });
-  }
-}

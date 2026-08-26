@@ -24,10 +24,6 @@ import {
 	communityContentAdminController,
 	createCommunityContentItemController,
 	updateCommunityContentItemController,
-	purchaseGroupProductsController,
-	createPurchaseGroupProductController,
-	deletePurchaseGroupProductController,
-	updatePurchaseGroupProductController,
 	updatePurchaseGroupController,
 	updateVotingWindowController,
 } from '../controllers/adminController.js';
@@ -60,9 +56,5 @@ router.patch('/forum/blocks/:blockId/cancel', cancelForumBlockController);
 router.get('/community-content', communityContentAdminController);
 router.post('/community-content', createCommunityContentItemController);
 router.patch('/community-content/:itemId', updateCommunityContentItemController);
-router.get('/purchase-group-products', purchaseGroupProductsController);
-router.post('/purchase-group-products', createPurchaseGroupProductController);
-router.patch('/purchase-group-products/:productRowId', updatePurchaseGroupProductController);
-router.delete('/purchase-group-products/:productRowId', deletePurchaseGroupProductController);
 
 export default router;

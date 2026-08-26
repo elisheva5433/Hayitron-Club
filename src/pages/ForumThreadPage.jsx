@@ -62,7 +62,7 @@ export default function ForumThreadPage() {
             <p className="eyebrow" style={{ color: 'rgba(255,255,255,0.72)', marginBottom: '0.45rem' }}>פורום קהילה</p>
             <h1 className="font-display" style={{ margin: 0, color: 'white', fontSize: 'clamp(1.6rem, 3.2vw, 2.2rem)' }}>{thread?.title || 'טעינת אשכול...'}</h1>
           </div>
-          <Link to="/community" className="btn-ghost" style={{ color: 'white', borderColor: 'rgba(255,255,255,0.45)', marginTop: 0 }}>חזרה לפורומים</Link>
+          <Link to="/community" state={{ tab: 'forum' }} className="btn-ghost" style={{ color: 'white', borderColor: 'rgba(255,255,255,0.45)', marginTop: 0 }}>חזרה לפורומים</Link>
         </div>
       </section>
 

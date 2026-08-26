@@ -7,7 +7,6 @@ import {
   createForumThread,
   createPurchaseGroup,
   createPurchaseGroupOrder,
-  createPurchaseGroupProduct,
   findUserByEmail,
   getForumActiveBlockByEmail,
   getForumThreads,
@@ -107,27 +106,18 @@ test('purchase flow: checkout creates a paid order and increases quantity', { sk
   const user = await ensureUser(email, 'משתמש רכישה');
 
   const group = await createPurchaseGroup({
-    title: `קבוצת בדיקה ${Date.now()}`,
+    title: `מוצר בדיקה לקהילה ${Date.now()}`,
     category: 'בית וגינה',
     region: 'כל הארץ',
     supplier: 'ספק בדיקה',
-    closesAt: new Date(Date.now() + 5 * 86400000).toISOString(),
-    inventory: 20,
-    targetPrice: 199,
-  });
-
-  const product = await createPurchaseGroupProduct({
-    groupId: group.id,
-    productId: `prod-${Date.now()}`,
-    name: 'מוצר בדיקה לקהילה',
-    targetPrice: 149,
-    maxQuantity: 10,
     closesAt: new Date(Date.now() + 4 * 86400000).toISOString(),
-    status: 'open',
+    inventory: 10,
+    targetPrice: 149,
+    status: 'active',
   });
 
   const result = await createPurchaseGroupOrder({
-    productId: product.id,
+    productId: group.id,
     userEmail: user.email,
     buyerName: user.name,
     buyerPhone: user.phone || '0500000000',
@@ -146,4 +136,54 @@ test('purchase flow: checkout creates a paid order and increases quantity', { sk
   assert.equal(Number(result.order.amount), 149);
   assert.equal(result.order.cardLast4, '4242');
   assert.equal(result.order.gatewayProvider, 'demo');
+});
+
+test('purchase flow: last available unit blocks overbooking', { skip: !process.env.DATABASE_URL }, async () => {
+  const email = `purchase-overbook-${Date.now()}@example.com`;
+  const user = await ensureUser(email, 'משתמש רכישה אחרון');
+  const secondUser = await ensureUser(`purchase-overbook-2-${Date.now()}@example.com`, 'משתמש רכישה שני');
+
+  const group = await createPurchaseGroup({
+    title: `קבוצת מלאי אחרון ${Date.now()}`,
+    category: 'מזון',
+    region: 'כל הארץ',
+    supplier: 'ספק מלאי',
+    closesAt: new Date(Date.now() + 5 * 86400000).toISOString(),
+    inventory: 1,
+    targetPrice: 99,
+    status: 'active',
+  });
+
+  await createPurchaseGroupOrder({
+    productId: group.id,
+    userEmail: user.email,
+    buyerName: user.name,
+    buyerPhone: user.phone || '0500000011',
+    buyerEmail: user.email,
+    paymentReference: `test-first-${Date.now()}`,
+    gatewayProvider: 'demo',
+    gatewayTransactionId: `demo-tx-first-${Date.now()}`,
+    cardLast4: '1234',
+    cardHolderName: user.name,
+    cardExpMonth: '11',
+    cardExpYear: '29',
+  });
+
+  await assert.rejects(
+    () => createPurchaseGroupOrder({
+      productId: group.id,
+      userEmail: secondUser.email,
+      buyerName: secondUser.name,
+      buyerPhone: secondUser.phone || '0500000022',
+      buyerEmail: secondUser.email,
+      paymentReference: `test-second-${Date.now()}`,
+      gatewayProvider: 'demo',
+      gatewayTransactionId: `demo-tx-second-${Date.now()}`,
+      cardLast4: '5678',
+      cardHolderName: secondUser.name,
+      cardExpMonth: '12',
+      cardExpYear: '29',
+    }),
+    /אזל המלאי|הסתיים|לא זמין|אינו זמין/
+  );
 });

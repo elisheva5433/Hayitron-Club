@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   castVote as submitVote,
   checkoutCommunityPurchaseProduct,
@@ -48,7 +48,8 @@ function buildCountdown(closesAt) {
 
 export default function CommunityPage() {
   const { member, isAuthenticated } = useAuth();
-  const [activeTab, setActiveTab] = useState(TAB_KEYS.PURCHASES);
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState(Object.values(TAB_KEYS).includes(location.state?.tab) ? location.state.tab : TAB_KEYS.PURCHASES);
 
   const [announcements, setAnnouncements] = useState([]);
   const [currentAnnouncementIndex, setCurrentAnnouncementIndex] = useState(0);
@@ -57,6 +58,7 @@ export default function CommunityPage() {
   const [checkoutLoadingId, setCheckoutLoadingId] = useState(null);
   const [checkoutMessage, setCheckoutMessage] = useState('');
   const [checkoutProduct, setCheckoutProduct] = useState(null);
+  const checkoutSectionRef = useRef(null);
   const [checkoutForm, setCheckoutForm] = useState({
     buyerName: '',
     buyerPhone: '',
@@ -192,6 +194,7 @@ export default function CommunityPage() {
   async function openCheckout(product) {
     if (!isAuthenticated || !member?.email) {
       setCheckoutMessage('יש להתחבר כדי לבצע רכישה');
+      checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     setCheckoutMessage('');
@@ -206,6 +209,7 @@ export default function CommunityPage() {
       expYear: '',
       cvv: '',
     });
+    checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function updateCheckoutForm(key, value) {
@@ -265,18 +269,12 @@ export default function CommunityPage() {
     <>
       <section style={{ background: 'var(--ink)', color: 'white', padding: '2.8rem 0 2rem' }}>
         <div className="container">
-          <div style={{
-            border: '1px solid rgba(255,255,255,0.2)',
-            borderRadius: '14px',
-            padding: '0.8rem 1rem',
-            marginBottom: '1rem',
-            background: 'rgba(255,255,255,0.08)',
-          }}>
-            <strong style={{ marginLeft: '0.5rem' }}>הודעות מנהל:</strong>
+          <div className="community-announcement-banner">
+            <span className="community-announcement-icon" aria-hidden="true">📢</span>
             <span>{currentAnnouncement}</span>
           </div>
 
-          <h2 className="font-display" style={{ margin: 0, color: 'white', fontSize: 'clamp(1.8rem, 3.4vw, 2.4rem)' }}>חוצץ קהילה</h2>
+          <h2 className="font-display" style={{ margin: 0, color: 'white', fontSize: 'clamp(1.8rem, 3.4vw, 2.4rem)' }}>קהילה</h2>
           <p style={{ margin: '0.45rem 0 1rem', color: 'rgba(255,255,255,0.75)' }}>קהילה פעילה, קבוצות רכישה, הצבעות ותוכן קהילתי.</p>
 
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -304,8 +302,9 @@ export default function CommunityPage() {
             <>
               <h3 className="font-display" style={{ marginTop: 0 }}>קבוצות רכישה פתוחות</h3>
               <p style={{ color: 'var(--ink-soft)' }}>גלריית מוצרים פעילים. הרכישה זמינה לחברים מזוהים בלבד.</p>
-              {checkoutMessage ? <div className="tile" style={{ marginBottom: '1rem', color: 'var(--teal)', fontWeight: 700 }}>{checkoutMessage}</div> : null}
-              {checkoutProduct ? (
+              <div ref={checkoutSectionRef}>
+                {checkoutMessage ? <div className="tile" style={{ marginBottom: '1rem', color: 'var(--coral)', fontWeight: 700 }}>{checkoutMessage}</div> : null}
+                {checkoutProduct ? (
                 <div className="tile" style={{ marginBottom: '1rem' }}>
                   <h4 style={{ marginTop: 0, marginBottom: '0.6rem' }}>סיום רכישה: {checkoutProduct.name}</h4>
                   <div style={{ color: 'var(--ink-soft)', marginBottom: '0.85rem' }}>סכום לחיוב: ₪{Number(checkoutProduct.targetPrice || 0).toLocaleString('he-IL')}</div>
@@ -329,6 +328,7 @@ export default function CommunityPage() {
                   </form>
                 </div>
               ) : null}
+              </div>
               {products.length ? (
                 <div className="grid-3">
                   {products.map((product) => (
@@ -385,19 +385,6 @@ export default function CommunityPage() {
                       </Link>
                     )) : <div className="forum-empty-state">לא נמצאו אשכולות תואמים.</div>}
                   </div>
-                </div>
-
-                <div className="forum-panel">
-                  <div className="forum-panel-header">
-                    <h3 className="font-display">💬 צפייה ותגובה</h3>
-                  </div>
-
-                  <div className="forum-empty-state">
-                    תצוגה מפורטת לאשכול נפתחת בעמוד נפרד לנוחות קריאה ותגובה.
-                  </div>
-                  <p style={{ marginTop: '0.8rem', color: 'var(--ink-soft)', fontSize: '0.85rem' }}>
-                    בחרו אשכול מהרשימה כדי לעבור למסך המפורט.
-                  </p>
                 </div>
               </div>
 

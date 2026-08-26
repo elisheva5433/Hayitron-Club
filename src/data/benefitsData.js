@@ -5199,7 +5199,7 @@ export const BENEFITS_BUSINESSES = [
     "benefitText": "10% הנחה בלילה הראשון ו-15% הנחה בלילה השני.",
     "hours": "אין מידע",
     "addr": "רכסים",
-    "logo": "",
+    "logo": "/logos/נוף הרים רכסים.jpg",
     "website": "",
     "phones": ["0527137541"],
     "branches": [

@@ -302,28 +302,3 @@ export async function updateAdminCommunityContent(itemId, payload) {
     body: JSON.stringify(payload),
   });
 }
-
-export async function getAdminPurchaseGroupProducts(groupId = '') {
-  const query = groupId ? `?groupId=${encodeURIComponent(groupId)}` : '';
-  return adminRequest(`/api/admin/purchase-group-products${query}`, { method: 'GET' });
-}
-
-export async function createAdminPurchaseGroupProduct(payload) {
-  return adminRequest('/api/admin/purchase-group-products', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function updateAdminPurchaseGroupProduct(productRowId, payload) {
-  return adminRequest(`/api/admin/purchase-group-products/${encodeURIComponent(productRowId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function deleteAdminPurchaseGroupProduct(productRowId) {
-  return adminRequest(`/api/admin/purchase-group-products/${encodeURIComponent(productRowId)}`, {
-    method: 'DELETE',
-  });
-}

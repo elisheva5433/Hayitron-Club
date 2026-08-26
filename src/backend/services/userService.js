@@ -20,6 +20,20 @@ async function one(db, sql, values = []) {
   return (await db.query(sql, values)).rows[0];
 }
 
+function saveBase64Image(imageBase64, prefix) {
+  const matches = String(imageBase64 || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!matches) return null;
+  const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads');
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  const fileName = `${prefix}-${Date.now()}.${matches[1].split('/')[1].replace('jpeg', 'jpg')}`;
+  fs.writeFileSync(path.join(uploadsDir, fileName), Buffer.from(matches[2], 'base64'));
+  return `/uploads/${fileName}`;
+}
+
+function toTimestampOrNull(value) {
+  return value ? value : null;
+}
+
 async function nextCardNumber(db) {
   for (let suffix = 1; suffix <= 9999; suffix += 1) {
     const cardNumber = `4291 0000 0000 ${String(suffix).padStart(4, '0')}`;
@@ -157,7 +171,7 @@ export async function creditUser(userId, amount) {
 export async function getAdminSummary() {
   const db = await getDatabase();
   const userStats = await one(db, "SELECT COUNT(*) AS totalusers, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS activeusers, SUM(balance) AS totalbalance FROM users");
-  const [votes, banners, setting, broadcasts, volume, categories, regions, businesses, posts, groups, surveys] = await Promise.all([
+  const [votes, banners, broadcasts, volume, categories, regions, businesses, posts, groups, surveys, votingState] = await Promise.all([
     db.query(`
       SELECT vv.optionid, COUNT(*) AS count
       FROM voting_votes vv
@@ -165,23 +179,48 @@ export async function getAdminSummary() {
       WHERE vr.status = 'open'
       GROUP BY vv.optionid
       ORDER BY COUNT(*) DESC
-    `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT value FROM admin_settings WHERE key = ?', ['votingOpen']), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'),
+    `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'), getVotingState(),
   ]);
   const groupedSurveys = Object.values(surveys.rows.reduce((all, row) => { if (!all[row.id]) all[row.id] = { id: row.id, title: row.title, status: row.status, answers: [] }; if (row.label) all[row.id].answers.push({ label: row.label, count: row.count }); return all; }, {}));
-  return { kpis: { totalUsers: Number(userStats.totalUsers || 0), activeUsers: Number(userStats.activeUsers || 0), issuedCards: Number(userStats.totalUsers || 0), activeCards: Number(userStats.activeUsers || 0), totalVolume: Number(volume.rows[0].total || 0), totalBalance: Number(userStats.totalbalance || 0) }, votes: votes.rows, votingOpen: setting.rows[0]?.value === '1', banners: banners.rows, broadcasts: broadcasts.rows, charts: { categories: categories.rows, regions: regions.rows, businesses: businesses.rows }, posts: posts.rows, purchaseGroups: groups.rows, surveys: groupedSurveys };
+  return { kpis: { totalUsers: Number(userStats.totalUsers || 0), activeUsers: Number(userStats.activeUsers || 0), issuedCards: Number(userStats.totalUsers || 0), activeCards: Number(userStats.activeUsers || 0), totalVolume: Number(volume.rows[0].total || 0), totalBalance: Number(userStats.totalbalance || 0) }, votes: votes.rows, votingOpen: Boolean(votingState.votingOpen), banners: banners.rows, broadcasts: broadcasts.rows, charts: { categories: categories.rows, regions: regions.rows, businesses: businesses.rows }, posts: posts.rows, purchaseGroups: groups.rows, surveys: groupedSurveys };
+}
+
+async function ensureOpenVotingRound(db) {
+  const openRound = await one(db, "SELECT id FROM voting_rounds WHERE status = 'open' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
+  if (openRound) return openRound.id;
+
+  const reopenCandidate = await one(db, "SELECT id FROM voting_rounds WHERE status = 'closed' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
+  if (reopenCandidate) {
+    await db.query("UPDATE voting_rounds SET status = 'open' WHERE id = ?", [reopenCandidate.id]);
+    return reopenCandidate.id;
+  }
+
+  // Every existing round expired (or none exist) - start a fresh round for the current month.
+  const latestRound = await one(db, 'SELECT id FROM voting_rounds ORDER BY id DESC LIMIT 1');
+  const now = new Date();
+  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0);
+  const created = await one(db, "INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING id", ['הצבעת מוצר לחודש הבא', endOfMonth.toISOString()]);
+  const sourceCandidates = latestRound
+    ? (await db.query('SELECT optionid, name, imagelink, currentprice FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [latestRound.id])).rows
+    : [];
+  const candidateSeeds = sourceCandidates.length
+    ? sourceCandidates.map((c) => [c.optionId, c.name, c.imageLink, c.currentprice])
+    : [
+        ['stroller', 'עגלת תינוקות פרימיום', '', '₪890 במקום ₪1,450'],
+        ['freezer', 'מקפיא 5 מגירות', '', '₪1,290 במקום ₪1,890'],
+        ['oven', 'תנור אפייה משולב', '', '₪2,190 במקום ₪2,990'],
+      ];
+  for (const [optionId, name, imageLink, currentPrice] of candidateSeeds) {
+    await db.query('INSERT INTO voting_candidates (roundid, optionid, name, imagelink, currentprice) VALUES (?, ?, ?, ?, ?)', [created.id, optionId, name, imageLink, currentPrice]);
+  }
+  return created.id;
 }
 
 export async function setVotingWindow(isOpen) {
   const db = await getDatabase();
   await db.query('INSERT INTO admin_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', ['votingOpen', isOpen ? '1' : '0']);
   if (isOpen) {
-    const openRound = await one(db, "SELECT id FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
-    if (!openRound) {
-      const reopenCandidate = await one(db, "SELECT id FROM voting_rounds WHERE status = 'closed' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
-      if (reopenCandidate) {
-        await db.query("UPDATE voting_rounds SET status = 'open' WHERE id = ?", [reopenCandidate.id]);
-      }
-    }
+    await ensureOpenVotingRound(db);
   }
   return { votingOpen: isOpen };
 }
@@ -191,42 +230,124 @@ export async function updateBannerStatus(bannerId, status) { return one(await ge
 export async function createBroadcast({ subject, body }) { const db = await getDatabase(); const recipients = await one(db, "SELECT COUNT(*) AS count FROM users WHERE status = 'active'"); return one(db, 'INSERT INTO broadcast_messages (subject, body, recipients) VALUES (?, ?, ?) RETURNING *', [subject, body, Number(recipients.count || 0)]); }
 export async function getBroadcastRecipients() { return (await (await getDatabase()).query("SELECT email FROM users WHERE status = 'active'")).rows.map((row) => row.email); }
 export function sanitizeBroadcastRecipients(recipients) { const seen = new Set(); const accepted = []; const invalid = []; for (const value of recipients || []) { const email = String(value || '').trim().toLowerCase(); if (!email) continue; if (!EMAIL_REGEX.test(email)) { invalid.push(email); continue; } if (!seen.has(email)) { seen.add(email); accepted.push(email); } } return { accepted, invalid }; }
-export async function getPurchaseGroups() { return (await (await getDatabase()).query('SELECT * FROM purchase_groups ORDER BY createdat DESC')).rows; }
+function normalizePurchaseGroupRow(row = {}) {
+  if (!row) return row;
+  const converted = {
+    ...row,
+    id: row.id,
+    name: row.name || row.title || 'מוצר',
+    title: row.title || row.name || 'מוצר',
+    category: row.category || '',
+    region: row.region || '',
+    supplier: row.supplier || '',
+    productCode: row.productCode ?? row.product_code ?? '',
+    imageUrl: row.imageUrl || row.image_url || '',
+    price: Number(row.price ?? row.targetPrice ?? row.targetprice ?? 0),
+    targetPrice: Number(row.targetPrice ?? row.target_price ?? row.targetprice ?? row.price ?? 0),
+    quantityMax: Number(row.quantityMax ?? row.quantity_max ?? row.inventory ?? row.maxQuantity ?? 0),
+    quantitySold: Number(row.quantitySold ?? row.quantity_sold ?? row.currentQuantity ?? row.currentquantity ?? 0),
+    openDate: row.openDate ?? row.open_date ?? row.opensAt ?? row.opensat ?? null,
+    closeDate: row.closeDate ?? row.close_date ?? row.closesAt ?? row.closesat ?? null,
+    status: row.status || 'draft',
+    createdAt: row.createdAt ?? row.created_at ?? row.createdat ?? null,
+    updatedAt: row.updatedAt ?? row.updated_at ?? row.updatedat ?? null,
+    inventory: Number(row.inventory ?? row.quantityMax ?? row.quantity_max ?? 0),
+    targetprice: Number(row.targetprice ?? row.targetPrice ?? row.target_price ?? 0),
+    closesAt: row.closesAt ?? row.closeDate ?? row.close_date ?? row.closesat ?? null,
+    closesat: row.closesat ?? row.closesAt ?? row.closeDate ?? row.close_date ?? null,
+    participants: Number(row.participants ?? 0),
+  };
+  converted.quantityAvailable = Math.max(Number(converted.quantityMax || 0) - Number(converted.quantitySold || 0), 0);
+  return converted;
+}
 
-async function upsertPrimaryGroupProduct(db, group) {
-  if (!group?.id) return;
-  const productStatus = group.status === 'open' ? 'open' : 'closed';
-  const productId = `group-${group.id}-main`;
+export async function getPurchaseGroups() {
+  const db = await getDatabase();
+  return (await db.query('SELECT * FROM purchase_groups ORDER BY COALESCE(close_date, open_date, created_at, createdat) DESC NULLS LAST')).rows.map(normalizePurchaseGroupRow);
+}
+
+async function syncLegacyPurchaseGroupFields(db, groupId, source) {
+  if (!groupId) return;
+  const next = normalizePurchaseGroupRow(source);
   await db.query(`
-    INSERT INTO purchase_group_products (groupid, productid, name, imagelink, targetprice, maxquantity, currentquantity, opensat, closesat, status)
-    VALUES ($1, $2, $3, '', $4, $5, 0, CURRENT_TIMESTAMP, $6, $7)
-    ON CONFLICT(groupid, productid) DO UPDATE SET
-      name = EXCLUDED.name,
-      targetprice = EXCLUDED.targetprice,
-      maxquantity = EXCLUDED.maxquantity,
-      closesat = EXCLUDED.closesat,
-      status = EXCLUDED.status
+    UPDATE purchase_groups
+    SET title = ?,
+        name = ?,
+        region = ?,
+        closesat = ?,
+        inventory = ?,
+        targetprice = ?,
+        participants = ?,
+        status = ?,
+        updated_at = CURRENT_TIMESTAMP,
+        updatedat = CURRENT_TIMESTAMP
+    WHERE id = ?
   `, [
-    Number(group.id),
-    productId,
-    String(group.title || '').trim(),
-    Number(group.targetPrice || 0),
-    Number(group.inventory || 0),
-    group.closesAt || null,
-    productStatus,
+    String(next.title || '').trim(),
+    String(next.name || next.title || '').trim(),
+    String(next.region || '').trim(),
+    next.closesAt ?? next.closesat ?? '',
+    Number(next.quantityMax ?? next.inventory ?? 0),
+    Number(next.targetPrice ?? next.targetprice ?? 0),
+    Number(next.participants ?? 0),
+    String(next.status || 'draft'),
+    Number(groupId),
   ]);
 }
 
-export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice }) {
+export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice, name, price, quantityMax, openDate, closeDate, imageUrl, imageBase64 = '', productCode, status = 'active' }) {
   const db = await getDatabase();
+  const safeTitle = String(title || name || 'מוצר').trim();
+  const safeCategory = String(category || '').trim();
+  const safeRegion = String(region || '').trim();
+  const normalizedStatus = ['draft', 'active', 'sold_out', 'closed'].includes(String(status || 'active')) ? String(status || 'active') : 'active';
+  const resolvedImageUrl = saveBase64Image(imageBase64, 'purchase-group') || String(imageUrl || '').trim();
+  const nextGroup = {
+    name: safeTitle,
+    title: safeTitle,
+    category: safeCategory,
+    region: safeRegion,
+    supplier: String(supplier || '').trim(),
+    price: Number(price ?? targetPrice ?? 0),
+    targetPrice: Number(targetPrice ?? price ?? 0),
+    quantityMax: Number(quantityMax ?? inventory ?? 0),
+    inventory: Number(quantityMax ?? inventory ?? 0),
+    closeDate: closeDate ?? closesAt ?? null,
+    closesAt: closeDate ?? closesAt ?? null,
+    status: normalizedStatus,
+    imageUrl: resolvedImageUrl,
+    productCode: String(productCode || '').trim(),
+    openDate: openDate ?? new Date().toISOString(),
+  };
   const group = await one(
     db,
-    "INSERT INTO purchase_groups (title, category, region, supplier, closesat, inventory, targetprice, participants, status) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'open') RETURNING *",
-    [title, category, region, supplier, closesAt, inventory, Number(targetPrice || 0)]
+    `INSERT INTO purchase_groups (title, name, region, category, supplier, closesat, inventory, targetprice, participants, status, createdat, updatedat, product_code, image_url, price, target_price, quantity_max, quantity_sold, open_date, close_date, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, 0, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+     RETURNING *`,
+    [
+      nextGroup.title,
+      nextGroup.name,
+      nextGroup.region || 'כל הארץ',
+      nextGroup.category,
+      nextGroup.supplier,
+      nextGroup.closeDate ?? nextGroup.closesAt ?? '',
+      Number(nextGroup.quantityMax || nextGroup.inventory || 0),
+      Number(nextGroup.targetPrice || nextGroup.price || 0),
+      nextGroup.status || 'draft',
+      nextGroup.productCode || null,
+      nextGroup.imageUrl || '',
+      Number(nextGroup.price || 0),
+      Number(nextGroup.targetPrice || 0),
+      Number(nextGroup.quantityMax || nextGroup.inventory || 0),
+      nextGroup.openDate,
+      toTimestampOrNull(nextGroup.closeDate),
+    ]
   );
-  await upsertPrimaryGroupProduct(db, group);
-  return group;
+  const normalized = normalizePurchaseGroupRow(group);
+  await syncLegacyPurchaseGroupFields(db, normalized.id, normalized);
+  return normalized;
 }
+
 export async function updatePurchaseGroup(groupId, payload) {
   const db = await getDatabase();
   const current = await one(db, 'SELECT * FROM purchase_groups WHERE id = ?', [groupId]);
@@ -236,19 +357,69 @@ export async function updatePurchaseGroup(groupId, payload) {
     throw error;
   }
   const next = {
-    title: payload.title ?? current.title,
+    name: payload.name ?? payload.title ?? current.name ?? current.title ?? 'מוצר',
+    title: payload.title ?? payload.name ?? current.title ?? current.name ?? 'מוצר',
     category: payload.category ?? current.category,
-    region: payload.region ?? current.region,
-    supplier: payload.supplier ?? current.supplier,
-    closesAt: payload.closesAt ?? current.closesAt,
-    inventory: payload.inventory ?? current.inventory,
-    targetPrice: payload.targetPrice ?? current.targetPrice,
-    participants: payload.participants ?? current.participants,
-    status: payload.status ?? current.status,
+    region: payload.region ?? current.region ?? '',
+    supplier: payload.supplier ?? current.supplier ?? '',
+    price: payload.price ?? payload.targetPrice ?? current.price ?? current.targetprice ?? 0,
+    targetPrice: payload.targetPrice ?? payload.price ?? current.target_price ?? current.targetprice ?? current.price ?? 0,
+    quantityMax: payload.quantityMax ?? payload.inventory ?? current.quantity_max ?? current.inventory ?? 0,
+    inventory: payload.inventory ?? payload.quantityMax ?? current.inventory ?? current.quantity_max ?? 0,
+    closeDate: payload.closeDate ?? payload.closesAt ?? current.close_date ?? current.closesat ?? null,
+    closesAt: payload.closesAt ?? payload.closeDate ?? current.closesat ?? current.close_date ?? null,
+    status: payload.status ?? current.status ?? 'draft',
+    imageUrl: saveBase64Image(payload.imageBase64, 'purchase-group') || payload.imageUrl || current.image_url || '',
+    productCode: payload.productCode ?? current.product_code ?? '',
+    openDate: payload.openDate ?? current.open_date ?? current.opensat ?? null,
+    participants: payload.participants ?? current.participants ?? 0,
   };
-  const updated = await one(db, 'UPDATE purchase_groups SET title = ?, category = ?, region = ?, supplier = ?, closesat = ?, inventory = ?, targetprice = ?, participants = ?, status = ? WHERE id = ? RETURNING *', [next.title, next.category, next.region, next.supplier, next.closesAt, Number(next.inventory), Number(next.targetPrice), Number(next.participants), next.status, groupId]);
-  await upsertPrimaryGroupProduct(db, updated);
-  return updated;
+  const updated = await one(db, `
+    UPDATE purchase_groups
+    SET title = ?,
+        name = ?,
+        region = ?,
+        category = ?,
+        supplier = ?,
+        closesat = ?,
+        inventory = ?,
+        targetprice = ?,
+        participants = ?,
+        status = ?,
+        product_code = ?,
+        image_url = ?,
+        price = ?,
+        target_price = ?,
+        quantity_max = ?,
+        open_date = ?,
+        close_date = ?,
+        updated_at = CURRENT_TIMESTAMP,
+        updatedat = CURRENT_TIMESTAMP
+    WHERE id = ?
+    RETURNING *
+  `, [
+    String(next.title || '').trim(),
+    String(next.name || '').trim(),
+    String(next.region || 'כל הארץ').trim(),
+    String(next.category || '').trim(),
+    String(next.supplier || '').trim(),
+    next.closesAt ?? next.closeDate ?? '',
+    Number(next.quantityMax || next.inventory || 0),
+    Number(next.targetPrice || next.price || 0),
+    Number(next.participants ?? 0),
+    String(next.status || 'draft'),
+    String(next.productCode || '').trim() || null,
+    String(next.imageUrl || '').trim(),
+    Number(next.price || 0),
+    Number(next.targetPrice || 0),
+    Number(next.quantityMax || next.inventory || 0),
+    toTimestampOrNull(next.openDate),
+    toTimestampOrNull(next.closeDate),
+    Number(groupId),
+  ]);
+  const normalized = normalizePurchaseGroupRow(updated);
+  await syncLegacyPurchaseGroupFields(db, normalized.id, normalized);
+  return normalized;
 }
 export async function getCommunityPosts() { return (await (await getDatabase()).query("SELECT * FROM community_posts WHERE status != 'hidden' ORDER BY createdat DESC")).rows; }
 export async function createCommunityPost({ author, text }) { return one(await getDatabase(), "INSERT INTO community_posts (author, text, status) VALUES (?, ?, 'visible') RETURNING *", [author, text]); }
@@ -434,11 +605,10 @@ export async function getCommunityContent() {
   const db = await getDatabase();
   const content = (await db.query('SELECT * FROM community_content_items WHERE isactive = TRUE ORDER BY orderno ASC, publishedat DESC')).rows;
   const archive = (await db.query(`
-    SELECT p.id, p.name, p.imagelink, p.targetprice, p.closesat, g.title AS grouptitle
-    FROM purchase_group_products p
-    JOIN purchase_groups g ON g.id = p.groupid
-    WHERE p.status IN ('closed', 'archived') OR g.status = 'closed'
-    ORDER BY p.closesat DESC NULLS LAST, p.id DESC
+    SELECT id, title, name, image_url, target_price, close_date
+    FROM purchase_groups
+    WHERE status = 'closed' OR status = 'sold_out'
+    ORDER BY close_date DESC NULLS LAST, id DESC
   `)).rows;
   return { content, archive };
 }
@@ -446,74 +616,58 @@ export async function getCommunityContent() {
 export async function getOpenGroupProducts() {
   const db = await getDatabase();
   const { rows } = await db.query(`
-    SELECT p.id,
-           p.productid,
-           p.name,
-           p.imagelink,
-           p.targetprice,
-           p.maxquantity,
-           p.currentquantity,
-           p.opensat,
-           p.closesat,
-           p.status,
-           g.id AS groupid,
-           g.title AS grouptitle,
-           g.status AS groupstatus
-    FROM purchase_group_products p
-    JOIN purchase_groups g ON g.id = p.groupid
-    WHERE p.status = 'open' AND g.status = 'open'
-    ORDER BY p.closesat ASC NULLS LAST, p.id DESC
+    SELECT * FROM purchase_groups
+    WHERE status IN ('open', 'active')
+    ORDER BY COALESCE(close_date, NULLIF(closesat, '')::timestamptz) ASC NULLS LAST, id DESC
   `);
-  return rows;
+  return rows.map(normalizePurchaseGroupRow).map((group) => ({
+    id: group.id,
+    name: group.name,
+    imageLink: group.imageUrl,
+    targetPrice: group.targetPrice,
+    maxQuantity: group.quantityMax,
+    currentQuantity: group.quantitySold,
+    quantityAvailable: group.quantityAvailable,
+    opensAt: group.openDate,
+    closesAt: group.closeDate,
+    status: group.status,
+    groupId: group.id,
+    groupTitle: group.title,
+    groupStatus: group.status,
+  }));
 }
 
 export async function getCommunityOpenGroups() {
   const db = await getDatabase();
   const { rows } = await db.query(`
-    SELECT g.id,
-           g.title,
-           g.category,
-           g.region,
-           g.supplier,
-           g.closesat,
-           g.inventory,
-           g.targetprice,
-           g.status,
-           COUNT(p.id) FILTER (WHERE p.status = 'open') AS productcount
-    FROM purchase_groups g
-    LEFT JOIN purchase_group_products p ON p.groupid = g.id
-    WHERE g.status = 'open'
-    GROUP BY g.id
-    ORDER BY g.createdat DESC
+    SELECT * FROM purchase_groups
+    WHERE status IN ('open', 'active')
+    ORDER BY COALESCE(created_at, createdat) DESC
   `);
-  return rows.map((row) => ({ ...row, productCount: Number(row.productCount || 0) }));
+  return rows.map(normalizePurchaseGroupRow);
 }
 
 export async function getPurchaseProductForCheckout(productId) {
   const db = await getDatabase();
-  const safeProductId = Number(productId);
-  if (!Number.isInteger(safeProductId) || safeProductId <= 0) {
+  const safeGroupId = Number(productId);
+  if (!Number.isInteger(safeGroupId) || safeGroupId <= 0) {
     const error = new Error('מוצר רכישה לא תקין');
     error.statusCode = 400;
     throw error;
   }
-  const product = await one(db, `
-    SELECT p.*, g.status AS groupstatus
-    FROM purchase_group_products p
-    JOIN purchase_groups g ON g.id = p.groupid
-    WHERE p.id = ?
-  `, [safeProductId]);
-  if (!product || product.status !== 'open' || product.groupStatus !== 'open') {
+  const row = await one(db, 'SELECT * FROM purchase_groups WHERE id = ?', [safeGroupId]);
+  const group = row ? normalizePurchaseGroupRow(row) : null;
+  if (!group || !['open', 'active'].includes(String(group.status || ''))) {
     const error = new Error('המוצר אינו זמין לרכישה');
     error.statusCode = 400;
     throw error;
   }
-  if (Number(product.maxQuantity || 0) > 0 && Number(product.currentQuantity || 0) >= Number(product.maxQuantity)) {
-    const error = new Error('המלאי למוצר זה הסתיים');
+  if (group.quantityMax > 0 && group.quantityAvailable <= 0) {
+    const error = new Error('אזל המלאי, המוצר אינו זמין לרכישה');
     error.statusCode = 409;
     throw error;
   }
-  return product;
+  return group;
 }
 
 export async function createPurchaseGroupOrder({
@@ -548,32 +702,52 @@ export async function createPurchaseGroupOrder({
     throw error;
   }
   const product = await getPurchaseProductForCheckout(productId);
-  const order = await one(db, `
-    INSERT INTO purchase_group_orders (productid, useremail, buyername, buyerphone, buyeremail, cardlast4, cardholdername, cardexpmonth, cardexpyear, gatewayprovider, gatewaytransactionid, paymentreference, paymentstatus, amount)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    RETURNING *
-  `, [
-    Number(productId),
-    safeUserEmail,
-    safeBuyerName,
-    safeBuyerPhone,
-    safeBuyerEmail,
-    String(cardLast4 || ''),
-    String(cardHolderName || ''),
-    String(cardExpMonth || ''),
-    String(cardExpYear || ''),
-    String(gatewayProvider || 'demo'),
-    String(gatewayTransactionId || ''),
-    String(paymentReference || `demo-${Date.now()}`),
-    String(paymentStatus || 'paid'),
-    Number(product.targetPrice || 0),
-  ]);
-  await db.query('UPDATE purchase_group_products SET currentquantity = currentquantity + 1 WHERE id = ?', [safeProductId]);
-  return {
-    order,
-    product,
-  };
+  const requestedQuantity = 1;
+
+  await db.query('BEGIN');
+  try {
+    const lockedRow = await one(db, 'SELECT * FROM purchase_groups WHERE id = ? FOR UPDATE', [Number(product.id)]);
+    const lockedGroup = normalizePurchaseGroupRow(lockedRow);
+    if (!['open', 'active'].includes(String(lockedGroup.status || ''))) {
+      throw Object.assign(new Error('המוצר אינו זמין לרכישה'), { statusCode: 400 });
+    }
+    const lockedMax = lockedGroup.quantityMax;
+    const lockedSold = lockedGroup.quantitySold;
+    const lockedAvailable = lockedMax > 0 ? Math.max(lockedMax - lockedSold, 0) : Infinity;
+    if (lockedMax > 0 && lockedAvailable < requestedQuantity) {
+      throw Object.assign(new Error('אזל המלאי, המוצר אינו זמין לרכישה'), { statusCode: 409 });
+    }
+    const nextSold = lockedSold + requestedQuantity;
+    const nextStatus = lockedMax > 0 && nextSold >= lockedMax ? 'sold_out' : lockedGroup.status || 'active';
+    await db.query('UPDATE purchase_groups SET quantity_sold = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updatedat = CURRENT_TIMESTAMP WHERE id = ?', [nextSold, nextStatus, Number(product.id)]);
+    const order = await one(db, `
+      INSERT INTO purchase_group_orders (groupid, useremail, buyername, buyerphone, buyeremail, cardlast4, cardholdername, cardexpmonth, cardexpyear, gatewayprovider, gatewaytransactionid, paymentreference, paymentstatus, amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      RETURNING *
+    `, [
+      Number(product.id),
+      safeUserEmail,
+      safeBuyerName,
+      safeBuyerPhone,
+      safeBuyerEmail,
+      String(cardLast4 || ''),
+      String(cardHolderName || ''),
+      String(cardExpMonth || ''),
+      String(cardExpYear || ''),
+      String(gatewayProvider || 'demo'),
+      String(gatewayTransactionId || ''),
+      String(paymentReference || `demo-${Date.now()}`),
+      String(paymentStatus || 'paid'),
+      Number(product.targetPrice || 0),
+    ]);
+    await db.query('COMMIT');
+    return { order, product };
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  }
 }
+
 
 export async function getCurrentVotingRound() {
   const db = await getDatabase();
@@ -829,62 +1003,3 @@ export async function updateCommunityContentItem(itemId, payload = {}) {
   return one(db, 'UPDATE community_content_items SET itemtype = ?, title = ?, text = ?, imagelink = ?, orderno = ?, isactive = ? WHERE id = ? RETURNING *', [next.itemType, next.title, next.text, next.imageLink, Number(next.orderNo), Boolean(next.isActive), Number(itemId)]);
 }
 
-export async function getPurchaseGroupProducts(groupId) {
-  const db = await getDatabase();
-  const safeGroupId = Number(groupId);
-  const hasFilter = Number.isInteger(safeGroupId) && safeGroupId > 0;
-  const sql = hasFilter
-    ? 'SELECT * FROM purchase_group_products WHERE groupid = ? ORDER BY createdat DESC'
-    : 'SELECT * FROM purchase_group_products ORDER BY createdat DESC';
-  const params = hasFilter ? [safeGroupId] : [];
-  return (await db.query(sql, params)).rows;
-}
-
-export async function createPurchaseGroupProduct({ groupId, productId, name, imageLink = '', targetPrice, maxQuantity = 0, opensAt = null, closesAt = null, status = 'open' }) {
-  const db = await getDatabase();
-  return one(db, `
-    INSERT INTO purchase_group_products (groupid, productid, name, imagelink, targetprice, maxquantity, opensat, closesat, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    RETURNING *
-  `, [Number(groupId), String(productId || '').trim(), String(name || '').trim(), String(imageLink || '').trim(), Number(targetPrice || 0), Number(maxQuantity || 0), opensAt, closesAt, String(status || 'open')]);
-}
-
-export async function updatePurchaseGroupProduct(productRowId, payload = {}) {
-  const db = await getDatabase();
-  const current = await one(db, 'SELECT * FROM purchase_group_products WHERE id = ?', [Number(productRowId)]);
-  if (!current) {
-    const error = new Error('מוצר קבוצת רכישה לא נמצא');
-    error.statusCode = 404;
-    throw error;
-  }
-  const next = {
-    productId: payload.productId ?? current.productId,
-    name: payload.name ?? current.name,
-    imageLink: payload.imageLink ?? current.imageLink,
-    targetPrice: payload.targetPrice ?? current.targetPrice,
-    maxQuantity: payload.maxQuantity ?? current.maxQuantity,
-    opensAt: payload.opensAt ?? current.opensAt,
-    closesAt: payload.closesAt ?? current.closesAt,
-    status: payload.status ?? current.status,
-  };
-  return one(db, 'UPDATE purchase_group_products SET productid = ?, name = ?, imagelink = ?, targetprice = ?, maxquantity = ?, opensat = ?, closesat = ?, status = ? WHERE id = ? RETURNING *', [String(next.productId || '').trim(), next.name, next.imageLink, Number(next.targetPrice), Number(next.maxQuantity), next.opensAt, next.closesAt, next.status, Number(productRowId)]);
-}
-
-export async function deletePurchaseGroupProduct(productRowId) {
-  const db = await getDatabase();
-  const safeId = Number(productRowId);
-  const current = await one(db, 'SELECT * FROM purchase_group_products WHERE id = ?', [safeId]);
-  if (!current) {
-    const error = new Error('מוצר קבוצת רכישה לא נמצא');
-    error.statusCode = 404;
-    throw error;
-  }
-  const hasOrders = await one(db, 'SELECT COUNT(*)::INTEGER AS count FROM purchase_group_orders WHERE productid = ?', [safeId]);
-  if (Number(hasOrders?.count || 0) > 0) {
-    const error = new Error('לא ניתן למחוק מוצר שכבר בוצעו עבורו הזמנות');
-    error.statusCode = 409;
-    throw error;
-  }
-  await db.query('DELETE FROM purchase_group_products WHERE id = ?', [safeId]);
-  return { id: safeId, deleted: true };
-}
