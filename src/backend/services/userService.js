@@ -135,9 +135,24 @@ export async function loginUser(cardNumber) {
   const normalizedCardNumber = String(cardNumber || '').replace(/\D/g, '');
   let row = await one(db, "SELECT * FROM users WHERE regexp_replace(cardnumber, '[ -]', '', 'g') = ?", [normalizedCardNumber]);
   if (!row && LEGACY_CARD_ALIASES.has(normalizedCardNumber)) row = await one(db, 'SELECT * FROM users WHERE email = ?', [LEGACY_CARD_ALIASES.get(normalizedCardNumber)]);
-  if (row) return mapUser(row);
+  if (row) {
+    if (row.status !== 'active') {
+      const error = new Error('החשבון חסום, פנה/י למנהל המערכת');
+      error.statusCode = 403;
+      throw error;
+    }
+    return mapUser(row);
+  }
   const order = await one(db, "SELECT card_orders.*, users.id AS userid FROM card_orders JOIN users ON users.email = card_orders.holderemail WHERE card_orders.paymentstatus = 'paid' AND regexp_replace(card_orders.cardnumber, '[ -]', '', 'g') = ? ORDER BY card_orders.id DESC", [normalizedCardNumber]);
-  if (order) return { ...mapUser(await one(db, 'SELECT * FROM users WHERE id = ?', [order.userId])), cardNumber: order.cardNumber, cardName: order.holderCardName };
+  if (order) {
+    const orderUser = await one(db, 'SELECT * FROM users WHERE id = ?', [order.userId]);
+    if (orderUser.status !== 'active') {
+      const error = new Error('החשבון חסום, פנה/י למנהל המערכת');
+      error.statusCode = 403;
+      throw error;
+    }
+    return { ...mapUser(orderUser), cardNumber: order.cardNumber, cardName: order.holderCardName };
+  }
   const error = new Error('כרטיס לא קיים'); error.statusCode = 401; throw error;
 }
 
@@ -295,7 +310,7 @@ async function syncLegacyPurchaseGroupFields(db, groupId, source) {
   ]);
 }
 
-export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice, name, price, quantityMax, openDate, closeDate, imageUrl, imageBase64 = '', productCode, status = 'active' }) {
+export async function createPurchaseGroup({ title, category, region, supplier = '', closesAt = '', inventory = 0, targetPrice, name, price, quantityMax, openDate, closeDate, imageUrl, imageBase64 = '', productCode, status = 'active', description = '' }) {
   const db = await getDatabase();
   const safeTitle = String(title || name || 'מוצר').trim();
   const safeCategory = String(category || '').trim();
@@ -305,6 +320,7 @@ export async function createPurchaseGroup({ title, category, region, supplier = 
   const nextGroup = {
     name: safeTitle,
     title: safeTitle,
+    description: String(description || '').trim(),
     category: safeCategory,
     region: safeRegion,
     supplier: String(supplier || '').trim(),
@@ -321,12 +337,13 @@ export async function createPurchaseGroup({ title, category, region, supplier = 
   };
   const group = await one(
     db,
-    `INSERT INTO purchase_groups (title, name, region, category, supplier, closesat, inventory, targetprice, participants, status, createdat, updatedat, product_code, image_url, price, target_price, quantity_max, quantity_sold, open_date, close_date, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, 0, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `INSERT INTO purchase_groups (title, name, description, region, category, supplier, closesat, inventory, targetprice, participants, status, createdat, updatedat, product_code, image_url, price, target_price, quantity_max, quantity_sold, open_date, close_date, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, 0, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
      RETURNING *`,
     [
       nextGroup.title,
       nextGroup.name,
+      nextGroup.description,
       nextGroup.region || 'כל הארץ',
       nextGroup.category,
       nextGroup.supplier,
@@ -356,9 +373,11 @@ export async function updatePurchaseGroup(groupId, payload) {
     error.statusCode = 404;
     throw error;
   }
+  const allowedStatuses = ['draft', 'active', 'sold_out', 'closed', 'archived'];
   const next = {
     name: payload.name ?? payload.title ?? current.name ?? current.title ?? 'מוצר',
     title: payload.title ?? payload.name ?? current.title ?? current.name ?? 'מוצר',
+    description: payload.description ?? current.description ?? '',
     category: payload.category ?? current.category,
     region: payload.region ?? current.region ?? '',
     supplier: payload.supplier ?? current.supplier ?? '',
@@ -368,7 +387,7 @@ export async function updatePurchaseGroup(groupId, payload) {
     inventory: payload.inventory ?? payload.quantityMax ?? current.inventory ?? current.quantity_max ?? 0,
     closeDate: payload.closeDate ?? payload.closesAt ?? current.close_date ?? current.closesat ?? null,
     closesAt: payload.closesAt ?? payload.closeDate ?? current.closesat ?? current.close_date ?? null,
-    status: payload.status ?? current.status ?? 'draft',
+    status: allowedStatuses.includes(String(payload.status)) ? String(payload.status) : (current.status ?? 'draft'),
     imageUrl: saveBase64Image(payload.imageBase64, 'purchase-group') || payload.imageUrl || current.image_url || '',
     productCode: payload.productCode ?? current.product_code ?? '',
     openDate: payload.openDate ?? current.open_date ?? current.opensat ?? null,
@@ -378,6 +397,7 @@ export async function updatePurchaseGroup(groupId, payload) {
     UPDATE purchase_groups
     SET title = ?,
         name = ?,
+        description = ?,
         region = ?,
         category = ?,
         supplier = ?,
@@ -400,6 +420,7 @@ export async function updatePurchaseGroup(groupId, payload) {
   `, [
     String(next.title || '').trim(),
     String(next.name || '').trim(),
+    String(next.description || '').trim(),
     String(next.region || 'כל הארץ').trim(),
     String(next.category || '').trim(),
     String(next.supplier || '').trim(),
@@ -421,6 +442,45 @@ export async function updatePurchaseGroup(groupId, payload) {
   await syncLegacyPurchaseGroupFields(db, normalized.id, normalized);
   return normalized;
 }
+
+export async function getPurchaseGroupOrders(groupId) {
+  const db = await getDatabase();
+  const safeGroupId = Number(groupId);
+  if (!Number.isInteger(safeGroupId) || safeGroupId <= 0) {
+    const error = new Error('קבוצת רכישה לא תקינה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const { rows } = await db.query('SELECT * FROM purchase_group_orders WHERE groupid = ? ORDER BY createdat DESC', [safeGroupId]);
+  return rows;
+}
+
+export async function deletePurchaseGroup(groupId) {
+  const db = await getDatabase();
+  const safeGroupId = Number(groupId);
+  if (!Number.isInteger(safeGroupId) || safeGroupId <= 0) {
+    const error = new Error('קבוצת רכישה לא תקינה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const current = await one(db, 'SELECT * FROM purchase_groups WHERE id = ?', [safeGroupId]);
+  if (!current) {
+    const error = new Error('קבוצת רכישה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  const countRow = await one(db, 'SELECT COUNT(*)::int AS count FROM purchase_group_orders WHERE groupid = ?', [safeGroupId]);
+  if (Number(countRow?.count || 0) > 0) {
+    // has registrants/orders: soft delete only, keep for historical audit
+    const archived = await one(db, `
+      UPDATE purchase_groups SET status = 'archived', updated_at = CURRENT_TIMESTAMP, updatedat = CURRENT_TIMESTAMP WHERE id = ? RETURNING *
+    `, [safeGroupId]);
+    return { deleted: false, archived: true, group: normalizePurchaseGroupRow(archived) };
+  }
+  await db.query('DELETE FROM purchase_groups WHERE id = ?', [safeGroupId]);
+  return { deleted: true, archived: false, group: null };
+}
+
 export async function getCommunityPosts() { return (await (await getDatabase()).query("SELECT * FROM community_posts WHERE status != 'hidden' ORDER BY createdat DESC")).rows; }
 export async function createCommunityPost({ author, text }) { return one(await getDatabase(), "INSERT INTO community_posts (author, text, status) VALUES (?, ?, 'visible') RETURNING *", [author, text]); }
 export async function updateCommunityPostStatus(postId, status) { return one(await getDatabase(), 'UPDATE community_posts SET status = ? WHERE id = ? RETURNING *', [status, postId]); }
@@ -444,6 +504,71 @@ export async function getCommunityAnnouncements() {
   const db = await getDatabase();
   const { rows } = await db.query('SELECT id, bannertext, orderno, createdat FROM community_announcements WHERE isactive = TRUE ORDER BY orderno ASC, id DESC');
   return rows;
+}
+
+function normalizeAnnouncementRow(row = {}) {
+  return {
+    id: row.id,
+    bannerText: row.bannerText ?? row.bannertext ?? '',
+    orderNo: Number(row.orderNo ?? row.orderno ?? 0),
+    isActive: Boolean(row.isActive ?? row.isactive),
+    createdAt: row.createdAt ?? row.createdat,
+  };
+}
+
+export async function getCommunityAnnouncementsAdmin() {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT * FROM community_announcements ORDER BY orderno ASC, id DESC');
+  return rows.map(normalizeAnnouncementRow);
+}
+
+export async function createCommunityAnnouncement({ bannerText, orderNo = 0, isActive = true }) {
+  const db = await getDatabase();
+  const safeText = String(bannerText || '').trim();
+  if (!safeText) {
+    const error = new Error('יש להזין טקסט להודעה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const announcement = await one(db, `
+    INSERT INTO community_announcements (bannertext, orderno, isactive)
+    VALUES (?, ?, ?)
+    RETURNING *
+  `, [safeText, Number(orderNo || 0), Boolean(isActive)]);
+  return normalizeAnnouncementRow(announcement);
+}
+
+export async function updateCommunityAnnouncement(announcementId, payload = {}) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM community_announcements WHERE id = ?', [announcementId]);
+  if (!current) {
+    const error = new Error('הודעה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    bannerText: payload.bannerText ?? current.bannerText ?? current.bannertext,
+    orderNo: payload.orderNo ?? current.orderNo ?? current.orderno,
+    isActive: payload.isActive ?? current.isActive ?? current.isactive,
+  };
+  const updated = await one(db, `
+    UPDATE community_announcements
+    SET bannertext = ?, orderno = ?, isactive = ?
+    WHERE id = ?
+    RETURNING *
+  `, [String(next.bannerText || '').trim(), Number(next.orderNo || 0), Boolean(next.isActive), Number(announcementId)]);
+  return normalizeAnnouncementRow(updated);
+}
+
+export async function deleteCommunityAnnouncement(announcementId) {
+  const db = await getDatabase();
+  const removed = await one(db, 'DELETE FROM community_announcements WHERE id = ? RETURNING id', [Number(announcementId)]);
+  if (!removed) {
+    const error = new Error('הודעה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  return { deleted: true, id: removed.id };
 }
 
 export async function getForumCategories() {
@@ -828,13 +953,130 @@ export async function castUserVote({ optionId, userEmail }) {
   return getVotingState(safeEmail);
 }
 
+export async function getVotingRoundsAdmin() {
+  const db = await getDatabase();
+  const rounds = (await db.query('SELECT * FROM voting_rounds ORDER BY id DESC')).rows;
+  const results = [];
+  for (const round of rounds) {
+    const candidates = (await db.query('SELECT * FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [round.id])).rows;
+    const totals = (await db.query('SELECT optionid, COUNT(*)::int AS count FROM voting_votes WHERE roundid = ? GROUP BY optionid', [round.id])).rows;
+    const totalsByOption = new Map(totals.map((row) => [row.optionId, Number(row.count || 0)]));
+    results.push({
+      ...round,
+      candidates: candidates.map((candidate) => ({ ...candidate, voteCount: totalsByOption.get(candidate.optionId) || 0 })),
+    });
+  }
+  return results;
+}
+
+async function closeOtherOpenVotingRounds(db, exceptRoundId) {
+  await db.query("UPDATE voting_rounds SET status = 'closed' WHERE status = 'open' AND id != ?", [Number(exceptRoundId) || 0]);
+}
+
+export async function createVotingRoundAdmin({ title, endsAt }) {
+  const db = await getDatabase();
+  const safeTitle = String(title || '').trim();
+  if (!safeTitle || !endsAt) {
+    const error = new Error('יש להזין כותרת ותאריך סיום לסבב ההצבעה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const round = await one(db, "INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING *", [safeTitle, new Date(endsAt).toISOString()]);
+  await closeOtherOpenVotingRounds(db, round.id);
+  return { ...round, candidates: [] };
+}
+
+export async function updateVotingRound(roundId, payload = {}) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM voting_rounds WHERE id = ?', [Number(roundId)]);
+  if (!current) {
+    const error = new Error('סבב הצבעה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    title: payload.title ?? current.title,
+    endsAt: payload.endsAt ?? current.endsAt,
+    status: payload.status ?? current.status,
+  };
+  const updated = await one(db, 'UPDATE voting_rounds SET title = ?, endsat = ?, status = ? WHERE id = ? RETURNING *', [String(next.title || '').trim(), new Date(next.endsAt).toISOString(), String(next.status || 'open'), Number(roundId)]);
+  if (updated.status === 'open') {
+    await closeOtherOpenVotingRounds(db, updated.id);
+  }
+  return updated;
+}
+
+export async function deleteVotingRound(roundId) {
+  const db = await getDatabase();
+  const voteCount = await one(db, 'SELECT COUNT(*)::int AS count FROM voting_votes WHERE roundid = ?', [Number(roundId)]);
+  if (Number(voteCount?.count || 0) > 0) {
+    const error = new Error('לא ניתן למחוק סבב שכבר יש בו הצבעות. ניתן לסגור אותו במקום.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const removed = await one(db, 'DELETE FROM voting_rounds WHERE id = ? RETURNING id', [Number(roundId)]);
+  if (!removed) {
+    const error = new Error('סבב הצבעה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  return { deleted: true, id: removed.id };
+}
+
+export async function createVotingCandidate({ roundId, name, imageLink = '', imageBase64 = '', currentPrice = '' }) {
+  const db = await getDatabase();
+  const safeRoundId = Number(roundId);
+  const safeName = String(name || '').trim();
+  if (!Number.isInteger(safeRoundId) || safeRoundId <= 0 || !safeName) {
+    const error = new Error('יש להזין שם מוצר תקין');
+    error.statusCode = 400;
+    throw error;
+  }
+  const round = await one(db, 'SELECT id FROM voting_rounds WHERE id = ?', [safeRoundId]);
+  if (!round) {
+    const error = new Error('סבב הצבעה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const resolvedImage = saveBase64Image(imageBase64, 'voting-candidate') || String(imageLink || '').trim();
+  const optionId = `c${Date.now()}`;
+  return one(db, 'INSERT INTO voting_candidates (roundid, optionid, name, imagelink, currentprice) VALUES (?, ?, ?, ?, ?) RETURNING *', [safeRoundId, optionId, safeName, resolvedImage, String(currentPrice || '').trim()]);
+}
+
+export async function updateVotingCandidate(candidateId, payload = {}) {
+  const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM voting_candidates WHERE id = ?', [Number(candidateId)]);
+  if (!current) {
+    const error = new Error('מועמד לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  const next = {
+    name: payload.name ?? current.name,
+    imageLink: saveBase64Image(payload.imageBase64, 'voting-candidate') || payload.imageLink || current.imageLink,
+    currentPrice: payload.currentPrice ?? current.currentPrice,
+  };
+  return one(db, 'UPDATE voting_candidates SET name = ?, imagelink = ?, currentprice = ? WHERE id = ? RETURNING *', [String(next.name || '').trim(), String(next.imageLink || '').trim(), String(next.currentPrice || '').trim(), Number(candidateId)]);
+}
+
+export async function deleteVotingCandidate(candidateId) {
+  const db = await getDatabase();
+  const removed = await one(db, 'DELETE FROM voting_candidates WHERE id = ? RETURNING id', [Number(candidateId)]);
+  if (!removed) {
+    const error = new Error('מועמד לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  return { deleted: true, id: removed.id };
+}
+
 export async function getForumAdminQueue({ status = 'pending' } = {}) {
   const db = await getDatabase();
   const safeStatus = String(status || 'pending').trim();
   const statusFilter = safeStatus === 'all' ? '' : 'WHERE t.status = $1';
   const params = safeStatus === 'all' ? [] : [safeStatus];
   const { rows } = await db.query(`
-    SELECT t.id, t.title, t.text, t.keywords, t.status, t.authorname, t.createdat, t.categoryid, c.name AS category
+    SELECT t.id, t.title, t.text, t.keywords, t.status, t.authorid, t.authorname, t.createdat, t.categoryid, c.name AS category
     FROM forum_threads t
     LEFT JOIN forum_categories c ON c.id = t.categoryid
     ${statusFilter}
@@ -905,10 +1147,30 @@ export async function removeForumReply(replyId) {
   return one(db, 'DELETE FROM forum_replies WHERE id = ? RETURNING id', [Number(replyId)]);
 }
 
-export async function createForumBlock({ userId, blockType, startsAt, endsAt, reasonText = '' }) {
+export async function getForumRepliesByThreadId(threadId) {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT * FROM forum_replies WHERE threadid = ? ORDER BY createdat ASC', [Number(threadId)]);
+  return rows;
+}
+
+async function hasOtherActiveAccountBlock(db, userId, excludeBlockId) {
+  const row = await one(db, `
+    SELECT 1 FROM forum_blocks
+    WHERE userid = ?
+      AND scope = 'account'
+      AND cancelledat IS NULL
+      AND id != ?
+      AND (blocktype = 'permanent' OR endsat IS NULL OR endsat > CURRENT_TIMESTAMP)
+    LIMIT 1
+  `, [Number(userId), Number(excludeBlockId) || 0]);
+  return Boolean(row);
+}
+
+export async function createForumBlock({ userId, blockType, startsAt, endsAt, reasonText = '', scope = 'forum' }) {
   const db = await getDatabase();
   const safeUserId = Number(userId);
   const safeType = String(blockType || '').trim();
+  const safeScope = ['forum', 'account'].includes(String(scope || '').trim()) ? String(scope || '').trim() : 'forum';
   if (!Number.isInteger(safeUserId) || safeUserId <= 0 || !['temporary', 'permanent'].includes(safeType)) {
     const error = new Error('נתוני חסימה לא תקינים');
     error.statusCode = 400;
@@ -919,16 +1181,31 @@ export async function createForumBlock({ userId, blockType, startsAt, endsAt, re
     error.statusCode = 400;
     throw error;
   }
-  return one(db, `
-    INSERT INTO forum_blocks (userid, blocktype, startsat, endsat, reasontext)
-    VALUES (?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?)
+  if (!String(reasonText || '').trim()) {
+    const error = new Error('יש לציין סיבת חסימה');
+    error.statusCode = 400;
+    throw error;
+  }
+  const block = await one(db, `
+    INSERT INTO forum_blocks (userid, blocktype, startsat, endsat, reasontext, scope)
+    VALUES (?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?)
     RETURNING *
-  `, [safeUserId, safeType, startsAt || null, safeType === 'temporary' ? endsAt : null, String(reasonText || '')]);
+  `, [safeUserId, safeType, startsAt || null, safeType === 'temporary' ? endsAt : null, String(reasonText || '').trim(), safeScope]);
+  if (safeScope === 'account') {
+    await updateUserStatus(safeUserId, 'inactive');
+  }
+  return block;
 }
 
 export async function cancelForumBlock(blockId, cancelledBy) {
   const db = await getDatabase();
-  return one(db, 'UPDATE forum_blocks SET cancelledat = CURRENT_TIMESTAMP, cancelledby = ? WHERE id = ? RETURNING *', [String(cancelledBy || ''), Number(blockId)]);
+  const safeBlockId = Number(blockId);
+  const current = await one(db, 'SELECT * FROM forum_blocks WHERE id = ?', [safeBlockId]);
+  const block = await one(db, 'UPDATE forum_blocks SET cancelledat = CURRENT_TIMESTAMP, cancelledby = ? WHERE id = ? RETURNING *', [String(cancelledBy || ''), safeBlockId]);
+  if (current && current.scope === 'account' && !(await hasOtherActiveAccountBlock(db, current.userId, safeBlockId))) {
+    await updateUserStatus(current.userId, 'active');
+  }
+  return block;
 }
 
 export async function updateForumBlock(blockId, payload = {}) {
@@ -953,14 +1230,22 @@ export async function updateForumBlock(blockId, payload = {}) {
     throw error;
   }
   const nextReason = String(payload.reasonText ?? current.reasonText ?? '').trim();
-  return one(db, `
+  const nextScope = ['forum', 'account'].includes(String(payload.scope ?? current.scope)) ? String(payload.scope ?? current.scope) : 'forum';
+  const updated = await one(db, `
     UPDATE forum_blocks
     SET blocktype = ?,
         endsat = ?,
-        reasontext = ?
+        reasontext = ?,
+        scope = ?
     WHERE id = ?
     RETURNING *
-  `, [nextType, nextEndsAt, nextReason, safeBlockId]);
+  `, [nextType, nextEndsAt, nextReason, nextScope, safeBlockId]);
+  if (nextScope === 'account') {
+    await updateUserStatus(current.userId, 'inactive');
+  } else if (current.scope === 'account' && !(await hasOtherActiveAccountBlock(db, current.userId, safeBlockId))) {
+    await updateUserStatus(current.userId, 'active');
+  }
+  return updated;
 }
 
 export async function getForumBlocks() {
@@ -974,14 +1259,27 @@ export async function getForumBlocks() {
   return rows;
 }
 
+export async function getForumBlocksByUserId(userId) {
+  const db = await getDatabase();
+  const { rows } = await db.query(`
+    SELECT b.*, u.name AS username, u.email AS useremail
+    FROM forum_blocks b
+    JOIN users u ON u.id = b.userid
+    WHERE b.userid = ?
+    ORDER BY b.createdat DESC
+  `, [Number(userId)]);
+  return rows;
+}
+
 export async function getCommunityContentAdmin() {
   const db = await getDatabase();
   return (await db.query('SELECT * FROM community_content_items ORDER BY orderno ASC, id DESC')).rows;
 }
 
-export async function createCommunityContentItem({ itemType, title, text, imageLink = '', orderNo = 0, isActive = true }) {
+export async function createCommunityContentItem({ itemType, title, text, imageLink = '', imageBase64 = '', orderNo = 0, isActive = true }) {
   const db = await getDatabase();
-  return one(db, 'INSERT INTO community_content_items (itemtype, title, text, imagelink, orderno, isactive) VALUES (?, ?, ?, ?, ?, ?) RETURNING *', [itemType, title, text, imageLink, Number(orderNo || 0), Boolean(isActive)]);
+  const resolvedImageLink = saveBase64Image(imageBase64, 'community-content') || String(imageLink || '').trim();
+  return one(db, 'INSERT INTO community_content_items (itemtype, title, text, imagelink, orderno, isactive) VALUES (?, ?, ?, ?, ?, ?) RETURNING *', [itemType, title, text, resolvedImageLink, Number(orderNo || 0), Boolean(isActive)]);
 }
 
 export async function updateCommunityContentItem(itemId, payload = {}) {
@@ -996,10 +1294,21 @@ export async function updateCommunityContentItem(itemId, payload = {}) {
     itemType: payload.itemType ?? current.itemType,
     title: payload.title ?? current.title,
     text: payload.text ?? current.text,
-    imageLink: payload.imageLink ?? current.imageLink,
+    imageLink: saveBase64Image(payload.imageBase64, 'community-content') || payload.imageLink || current.imageLink,
     orderNo: payload.orderNo ?? current.orderNo,
     isActive: typeof payload.isActive === 'boolean' ? payload.isActive : current.isActive,
   };
   return one(db, 'UPDATE community_content_items SET itemtype = ?, title = ?, text = ?, imagelink = ?, orderno = ?, isactive = ? WHERE id = ? RETURNING *', [next.itemType, next.title, next.text, next.imageLink, Number(next.orderNo), Boolean(next.isActive), Number(itemId)]);
+}
+
+export async function deleteCommunityContentItem(itemId) {
+  const db = await getDatabase();
+  const removed = await one(db, 'DELETE FROM community_content_items WHERE id = ? RETURNING id', [Number(itemId)]);
+  if (!removed) {
+    const error = new Error('פריט תוכן לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  return { deleted: true, id: removed.id };
 }
 

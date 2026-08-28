@@ -120,7 +120,6 @@ export default function BeitNaamanPage() {
                   border: active === key
                     ? `3px solid ${key === 'men' ? '#8a8aaa' : 'var(--gold)'}`
                     : '3px solid transparent',
-                  transition: 'border-color .2s',
                   transform: active === key ? 'scale(1.04)' : 'scale(1)',
                   transition: 'transform .2s, border-color .2s',
                 }}>

@@ -266,6 +266,9 @@ app.post('/api/community-posts', async (req, res) => {
   }
 });
 
+// Uploaded images (banners, purchase groups) are written to public/uploads at runtime,
+// but `vite build` only copies public/ into dist/ at build time - serve them directly so new uploads are visible without a rebuild.
+app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
 app.use(express.static(path.join(__dirname, 'dist')));
 
 app.get('*', (req, res) => {

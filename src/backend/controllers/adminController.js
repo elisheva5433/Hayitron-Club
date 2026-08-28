@@ -2,28 +2,44 @@ import {
   createAuditLog,
   createBanner,
   createBroadcast,
+  createCommunityAnnouncement,
   createCommunityPost,
   createPurchaseGroup,
+  createVotingRoundAdmin,
+  createVotingCandidate,
   creditUser,
+  deleteCommunityAnnouncement,
+  deletePurchaseGroup,
+  deleteVotingRound,
+  deleteVotingCandidate,
   getAdminSummary,
   getAuditLogs,
   getAllUsers,
   getCardOrders,
   getBanners,
   getBroadcastRecipients,
+  getCommunityAnnouncementsAdmin,
   getCommunityPosts,
+  getPurchaseGroupOrders,
   getPurchaseGroups,
+  getVotingRoundsAdmin,
   sanitizeBroadcastRecipients,
   setVotingWindow,
+  updateCommunityAnnouncement,
   updateCommunityPostStatus,
   updateBannerStatus,
   updatePurchaseGroup,
   updateUserStatus,
+  updateVotingRound,
+  updateVotingCandidate,
   createCommunityContentItem,
+  deleteCommunityContentItem,
   createForumBlock,
   getCommunityContentAdmin,
   getForumAdminQueue,
   getForumBlocks,
+  getForumBlocksByUserId,
+  getForumRepliesByThreadId,
   removeForumReply,
   updateCommunityContentItem,
   updateForumThreadStatus,
@@ -92,6 +108,111 @@ export async function updateVotingWindowController(req, res) {
   res.json(result);
 }
 
+export async function votingRoundsController(req, res) {
+  try {
+    const rounds = await getVotingRoundsAdmin();
+    res.json({ rounds });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת סבבי הצבעה' });
+  }
+}
+
+export async function createVotingRoundController(req, res) {
+  try {
+    const round = await createVotingRoundAdmin(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_ROUND_CREATE',
+      entityType: 'voting_round',
+      entityId: round.id,
+      details: { title: round.title, endsAt: round.endsAt },
+    });
+    res.status(201).json({ round });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת סבב הצבעה' });
+  }
+}
+
+export async function updateVotingRoundController(req, res) {
+  try {
+    const round = await updateVotingRound(req.params.roundId, req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_ROUND_UPDATE',
+      entityType: 'voting_round',
+      entityId: req.params.roundId,
+      details: req.body,
+    });
+    res.json({ round });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון סבב הצבעה' });
+  }
+}
+
+export async function deleteVotingRoundController(req, res) {
+  try {
+    const result = await deleteVotingRound(req.params.roundId);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_ROUND_DELETE',
+      entityType: 'voting_round',
+      entityId: req.params.roundId,
+      details: {},
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת סבב הצבעה' });
+  }
+}
+
+export async function createVotingCandidateController(req, res) {
+  try {
+    const candidate = await createVotingCandidate({ ...req.body, roundId: req.params.roundId });
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_CANDIDATE_CREATE',
+      entityType: 'voting_candidate',
+      entityId: candidate.id,
+      details: { name: candidate.name },
+    });
+    res.status(201).json({ candidate });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בהוספת מועמד' });
+  }
+}
+
+export async function updateVotingCandidateController(req, res) {
+  try {
+    const candidate = await updateVotingCandidate(req.params.candidateId, req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_CANDIDATE_UPDATE',
+      entityType: 'voting_candidate',
+      entityId: req.params.candidateId,
+      details: req.body,
+    });
+    res.json({ candidate });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון מועמד' });
+  }
+}
+
+export async function deleteVotingCandidateController(req, res) {
+  try {
+    const result = await deleteVotingCandidate(req.params.candidateId);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'VOTING_CANDIDATE_DELETE',
+      entityType: 'voting_candidate',
+      entityId: req.params.candidateId,
+      details: {},
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת מועמד' });
+  }
+}
+
 export async function bannersController(req, res) {
   res.json({ banners: await getBanners() });
 }
@@ -126,6 +247,64 @@ export async function updateBannerController(req, res) {
     res.json({ banner });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון באנר' });
+  }
+}
+
+export async function adminAnnouncementsController(req, res) {
+  try {
+    res.json({ announcements: await getCommunityAnnouncementsAdmin() });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת הודעות מנהל' });
+  }
+}
+
+export async function createAdminAnnouncementController(req, res) {
+  try {
+    const announcement = await createCommunityAnnouncement(req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'ANNOUNCEMENT_CREATE',
+      entityType: 'community_announcement',
+      entityId: announcement.id,
+      details: { bannerText: announcement.bannerText },
+    });
+    res.status(201).json({ announcement });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה ביצירת הודעה' });
+  }
+}
+
+export async function updateAdminAnnouncementController(req, res) {
+  try {
+    const { announcementId } = req.params;
+    const announcement = await updateCommunityAnnouncement(Number(announcementId), req.body);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'ANNOUNCEMENT_UPDATE',
+      entityType: 'community_announcement',
+      entityId: announcementId,
+      details: req.body,
+    });
+    res.json({ announcement });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון הודעה' });
+  }
+}
+
+export async function deleteAdminAnnouncementController(req, res) {
+  try {
+    const { announcementId } = req.params;
+    const result = await deleteCommunityAnnouncement(Number(announcementId));
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'ANNOUNCEMENT_DELETE',
+      entityType: 'community_announcement',
+      entityId: announcementId,
+      details: {},
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת הודעה' });
   }
 }
 
@@ -239,6 +418,32 @@ export async function updatePurchaseGroupController(req, res) {
   }
 }
 
+export async function purchaseGroupOrdersController(req, res) {
+  try {
+    const orders = await getPurchaseGroupOrders(req.params.groupId);
+    res.json({ orders });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת נרשמים' });
+  }
+}
+
+export async function deletePurchaseGroupController(req, res) {
+  try {
+    const { groupId } = req.params;
+    const result = await deletePurchaseGroup(Number(groupId));
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: result.deleted ? 'PURCHASE_GROUP_DELETE' : 'PURCHASE_GROUP_ARCHIVE',
+      entityType: 'purchase_group',
+      entityId: groupId,
+      details: {},
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת קבוצת רכישה' });
+  }
+}
+
 export async function auditLogsController(req, res) {
   const limit = req.query.limit;
   res.json({ logs: await getAuditLogs(limit) });
@@ -285,8 +490,26 @@ export async function forumDeleteReplyController(req, res) {
   }
 }
 
+export async function forumThreadRepliesController(req, res) {
+  try {
+    const replies = await getForumRepliesByThreadId(req.params.threadId);
+    res.json({ replies });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת תגובות' });
+  }
+}
+
 export async function forumBlocksController(req, res) {
   res.json({ blocks: await getForumBlocks() });
+}
+
+export async function userBanHistoryController(req, res) {
+  try {
+    const blocks = await getForumBlocksByUserId(Number(req.params.userId));
+    res.json({ blocks });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת היסטוריית חסימות' });
+  }
 }
 
 export async function createForumBlockController(req, res) {
@@ -370,6 +593,22 @@ export async function updateCommunityContentItemController(req, res) {
     res.json({ item });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בעדכון תוכן קהילתי' });
+  }
+}
+
+export async function deleteCommunityContentItemController(req, res) {
+  try {
+    const result = await deleteCommunityContentItem(req.params.itemId);
+    await createAuditLog({
+      actorEmail: req.adminUser.email,
+      action: 'COMMUNITY_CONTENT_DELETE',
+      entityType: 'community_content_item',
+      entityId: req.params.itemId,
+      details: {},
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת תוכן קהילתי' });
   }
 }
 

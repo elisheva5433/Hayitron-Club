@@ -59,6 +59,7 @@ export default function CommunityPage() {
   const [checkoutMessage, setCheckoutMessage] = useState('');
   const [checkoutProduct, setCheckoutProduct] = useState(null);
   const checkoutSectionRef = useRef(null);
+  const [scrollToCheckoutSection, setScrollToCheckoutSection] = useState(false);
   const [checkoutForm, setCheckoutForm] = useState({
     buyerName: '',
     buyerPhone: '',
@@ -194,7 +195,7 @@ export default function CommunityPage() {
   async function openCheckout(product) {
     if (!isAuthenticated || !member?.email) {
       setCheckoutMessage('יש להתחבר כדי לבצע רכישה');
-      checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setScrollToCheckoutSection(true);
       return;
     }
     setCheckoutMessage('');
@@ -209,8 +210,14 @@ export default function CommunityPage() {
       expYear: '',
       cvv: '',
     });
-    checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setScrollToCheckoutSection(true);
   }
+
+  useEffect(() => {
+    if (!scrollToCheckoutSection) return;
+    checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setScrollToCheckoutSection(false);
+  }, [scrollToCheckoutSection]);
 
   function updateCheckoutForm(key, value) {
     setCheckoutForm((current) => ({ ...current, [key]: value }));
@@ -302,7 +309,7 @@ export default function CommunityPage() {
             <>
               <h3 className="font-display" style={{ marginTop: 0 }}>קבוצות רכישה פתוחות</h3>
               <p style={{ color: 'var(--ink-soft)' }}>גלריית מוצרים פעילים. הרכישה זמינה לחברים מזוהים בלבד.</p>
-              <div ref={checkoutSectionRef}>
+              <div ref={checkoutSectionRef} style={{ scrollMarginTop: '110px' }}>
                 {checkoutMessage ? <div className="tile" style={{ marginBottom: '1rem', color: 'var(--coral)', fontWeight: 700 }}>{checkoutMessage}</div> : null}
                 {checkoutProduct ? (
                 <div className="tile" style={{ marginBottom: '1rem' }}>
@@ -332,14 +339,14 @@ export default function CommunityPage() {
               {products.length ? (
                 <div className="grid-3">
                   {products.map((product) => (
-                  <div key={product.id} className="tile" style={{ display: 'grid', gap: '0.6rem' }}>
-                    <div style={{ height: '170px', borderRadius: '10px', background: 'var(--paper-2)', overflow: 'hidden', display: 'grid', placeItems: 'center' }}>
-                      {product.imageLink ? <img src={product.imageLink} alt={product.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <strong>{product.name}</strong>}
+                  <div key={product.id} className="tile" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <div style={{ height: '170px', borderRadius: '10px', background: 'var(--paper-2)', overflow: 'hidden', display: product.imageLink ? 'block' : 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {product.imageLink ? <img src={product.imageLink} alt={product.name} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} /> : <strong>{product.name}</strong>}
                     </div>
                     <strong>{product.name}</strong>
                     <div style={{ color: 'var(--teal)', fontWeight: 700 }}>₪{Number(product.targetPrice || 0).toLocaleString('he-IL')}</div>
                     <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>נסגר בעוד: {buildCountdown(product.closesAt)}</div>
-                    <button className="btn-primary" type="button" disabled={checkoutLoadingId === product.id} onClick={() => openCheckout(product)}>
+                    <button className="btn-primary" type="button" disabled={checkoutLoadingId === product.id} onClick={() => openCheckout(product)} style={{ marginTop: 'auto' }}>
                       {checkoutLoadingId === product.id ? 'מעבד רכישה...' : 'להנות מהמוצר במחיר הכי זול'}
                     </button>
                   </div>
@@ -475,6 +482,11 @@ export default function CommunityPage() {
               <div className="grid-2" style={{ marginBottom: '1.5rem' }}>
                 {contentItems.map((item) => (
                   <article key={item.id} className="tile" style={{ display: 'grid', gap: '0.5rem' }}>
+                    {item.imageLink ? (
+                      <div style={{ height: '160px', borderRadius: '10px', background: 'var(--paper-2)', overflow: 'hidden' }}>
+                        <img src={item.imageLink} alt={item.title} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
+                      </div>
+                    ) : null}
                     <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>{item.itemType}</div>
                     <strong>{item.title}</strong>
                     <p style={{ margin: 0 }}>{item.text}</p>

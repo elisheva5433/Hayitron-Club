@@ -127,6 +127,46 @@ export async function updateVotingWindow(votingOpen) {
   });
 }
 
+export async function getAdminVotingRounds() {
+  return adminRequest('/api/admin/voting-rounds', { method: 'GET' });
+}
+
+export async function createAdminVotingRound(payload) {
+  return adminRequest('/api/admin/voting-rounds', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminVotingRound(roundId, payload) {
+  return adminRequest(`/api/admin/voting-rounds/${encodeURIComponent(roundId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminVotingRound(roundId) {
+  return adminRequest(`/api/admin/voting-rounds/${encodeURIComponent(roundId)}`, { method: 'DELETE' });
+}
+
+export async function createAdminVotingCandidate(roundId, payload) {
+  return adminRequest(`/api/admin/voting-rounds/${encodeURIComponent(roundId)}/candidates`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminVotingCandidate(candidateId, payload) {
+  return adminRequest(`/api/admin/voting-candidates/${encodeURIComponent(candidateId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminVotingCandidate(candidateId) {
+  return adminRequest(`/api/admin/voting-candidates/${encodeURIComponent(candidateId)}`, { method: 'DELETE' });
+}
+
 export async function createBanner(payload) {
   return adminRequest('/api/admin/banners', {
     method: 'POST',
@@ -139,6 +179,28 @@ export async function updateBanner(bannerId, payload) {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+}
+
+export async function getAdminAnnouncements() {
+  return adminRequest('/api/admin/announcements', { method: 'GET' });
+}
+
+export async function createAdminAnnouncement(payload) {
+  return adminRequest('/api/admin/announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminAnnouncement(announcementId, payload) {
+  return adminRequest(`/api/admin/announcements/${announcementId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminAnnouncement(announcementId) {
+  return adminRequest(`/api/admin/announcements/${announcementId}`, { method: 'DELETE' });
 }
 
 export async function createBroadcast(payload) {
@@ -164,6 +226,14 @@ export async function updatePurchaseGroup(groupId, payload) {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+}
+
+export async function getPurchaseGroupOrders(groupId) {
+  return adminRequest(`/api/admin/purchase-groups/${groupId}/orders`, { method: 'GET' });
+}
+
+export async function deletePurchaseGroup(groupId) {
+  return adminRequest(`/api/admin/purchase-groups/${groupId}`, { method: 'DELETE' });
 }
 
 export async function getAdminPosts() {
@@ -260,6 +330,10 @@ export async function deleteAdminForumReply(replyId) {
   return adminRequest(`/api/admin/forum/replies/${encodeURIComponent(replyId)}`, { method: 'DELETE' });
 }
 
+export async function getAdminForumThreadReplies(threadId) {
+  return adminRequest(`/api/admin/forum/threads/${encodeURIComponent(threadId)}/replies`, { method: 'GET' });
+}
+
 export async function getAdminForumBlocks() {
   return adminRequest('/api/admin/forum/blocks', { method: 'GET' });
 }
@@ -285,6 +359,10 @@ export async function cancelAdminForumBlock(blockId) {
   });
 }
 
+export async function getUserBanHistory(userId) {
+  return adminRequest(`/api/admin/users/${encodeURIComponent(userId)}/blocks`, { method: 'GET' });
+}
+
 export async function getAdminCommunityContent() {
   return adminRequest('/api/admin/community-content', { method: 'GET' });
 }
@@ -301,4 +379,8 @@ export async function updateAdminCommunityContent(itemId, payload) {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+}
+
+export async function deleteAdminCommunityContent(itemId) {
+  return adminRequest(`/api/admin/community-content/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
 }

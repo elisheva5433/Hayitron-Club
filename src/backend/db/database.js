@@ -38,6 +38,8 @@ const camelCaseColumns = new Map([
   ['cardexpmonth', 'cardExpMonth'], ['cardexpyear', 'cardExpYear'],
   ['gatewayprovider', 'gatewayProvider'], ['gatewaytransactionid', 'gatewayTransactionId'],
   ['buyername', 'buyerName'], ['buyerphone', 'buyerPhone'], ['buyeremail', 'buyerEmail'],
+  ['username', 'userName'], ['useremail', 'userEmail'],
+  ['roundid', 'roundId'], ['currentprice', 'currentPrice'],
   ['currentquantity', 'currentQuantity'],
   ['benefittext', 'benefitText'], ['totalusers', 'totalUsers'], ['activeusers', 'activeUsers'],
   ['twofasecret', 'twoFactorSecret'], ['twofaenabled', 'twoFactorEnabled'],
@@ -136,6 +138,8 @@ async function executeSchema(db) {
     ALTER TABLE purchase_groups ADD COLUMN IF NOT EXISTS status TEXT;
     ALTER TABLE purchase_groups ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
     ALTER TABLE purchase_groups ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+    ALTER TABLE purchase_groups ADD COLUMN IF NOT EXISTS description TEXT DEFAULT '';
+    UPDATE purchase_groups SET description = COALESCE(description, '') WHERE description IS NULL;
     UPDATE purchase_groups SET title = COALESCE(title, name, 'מוצר') WHERE title IS NULL;
     UPDATE purchase_groups SET name = COALESCE(name, title, 'מוצר') WHERE name IS NULL;
     UPDATE purchase_groups SET category = COALESCE(category, '') WHERE category IS NULL;
@@ -168,6 +172,7 @@ async function executeSchema(db) {
     CREATE TABLE IF NOT EXISTS forum_threads (id SERIAL PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, categoryid INTEGER REFERENCES forum_categories(id), authorid INTEGER REFERENCES users(id), authorname TEXT NOT NULL, keywords TEXT NOT NULL DEFAULT '', searchvector TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', isapproved BOOLEAN NOT NULL DEFAULT FALSE, approvedat TIMESTAMPTZ, approvedby TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS forum_replies (id SERIAL PRIMARY KEY, threadid INTEGER NOT NULL REFERENCES forum_threads(id) ON DELETE CASCADE, authorid INTEGER REFERENCES users(id), authorname TEXT NOT NULL, text TEXT NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS forum_blocks (id SERIAL PRIMARY KEY, userid INTEGER NOT NULL REFERENCES users(id), blocktype TEXT NOT NULL, reasontext TEXT NOT NULL DEFAULT '', startsat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, endsat TIMESTAMPTZ, cancelledat TIMESTAMPTZ, cancelledby TEXT, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    ALTER TABLE forum_blocks ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'forum';
     CREATE TABLE IF NOT EXISTS community_content_items (id SERIAL PRIMARY KEY, itemtype TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, imagelink TEXT NOT NULL DEFAULT '', isactive BOOLEAN NOT NULL DEFAULT TRUE, orderno INTEGER NOT NULL DEFAULT 0, publishedat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS purchase_group_orders (id SERIAL PRIMARY KEY, groupid INTEGER REFERENCES purchase_groups(id) ON DELETE CASCADE, useremail TEXT NOT NULL REFERENCES users(email), buyername TEXT NOT NULL, buyerphone TEXT NOT NULL, buyeremail TEXT NOT NULL, cardlast4 TEXT NOT NULL DEFAULT '', cardholdername TEXT NOT NULL DEFAULT '', cardexpmonth TEXT NOT NULL DEFAULT '', cardexpyear TEXT NOT NULL DEFAULT '', gatewayprovider TEXT NOT NULL DEFAULT 'demo', gatewaytransactionid TEXT NOT NULL DEFAULT '', paymentreference TEXT NOT NULL DEFAULT '', paymentstatus TEXT NOT NULL DEFAULT 'paid', amount DOUBLE PRECISION NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
     ALTER TABLE purchase_group_orders ADD COLUMN IF NOT EXISTS cardlast4 TEXT NOT NULL DEFAULT '';

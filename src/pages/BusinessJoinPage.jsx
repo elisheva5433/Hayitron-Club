@@ -65,7 +65,7 @@ function BusinessJoinPage() {
             </h3>
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div className="business-join-grid">
-                <div><label className="label">שם העסק</label><input className="field" name="businessName" required value={form.businessName} onChange={handleChange} placeholder="לדוגמה: מאפיית ירושלים" /></div>
+                <div><label className="label">שם העסק</label><input className="field" name="businessName" required value={form.businessName} onChange={handleChange} placeholder="שם העסק" /></div>
                 <div><label className="label">שם בעל העסק</label><input className="field" name="ownerName" required value={form.ownerName} onChange={handleChange} placeholder="ישראל ישראלי" /></div>
                 <div><label className="label">ח.פ העסק</label><input className="field" name="businessId" required value={form.businessId} onChange={handleChange} placeholder="000000000" /></div>
                 <div><label className="label">כתובת העסק</label><input className="field" name="businessAddress" required value={form.businessAddress} onChange={handleChange} placeholder="רחוב, מספר, עיר" /></div>
