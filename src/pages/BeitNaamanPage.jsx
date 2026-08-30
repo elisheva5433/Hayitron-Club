@@ -1,14 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BENEFITS_BUSINESSES } from '../data/benefitsData.js';
-
-const MEN_CATS   = new Set(['ביגוד גברים','ביגוד חסידי','כובעים','רכבים וטיסות','ארבעת המינים','תשמישי קדושה','ספרים','ביטוחים','סלולר','אלקטרוניקה ותאורה','חשמל']);
-const WOMEN_CATS = new Set(['ביגוד נשים','תכשיטים ושעונים','בשמים','אופנה','ריהוט ומזרונים']);
-// categories that appear on both cards
-const SHARED_CATS = new Set(['כללי','מזון','אוכל ומסעדנות','אופטיקה','נעליים','בגדי ילדים','פנאי ותיירות','כלי כתיבה וצעצועים','אחר','מצעים וכלי בית']);
-
-const menBenefits   = BENEFITS_BUSINESSES.filter(b => MEN_CATS.has(b.cat) || SHARED_CATS.has(b.cat));
-const womenBenefits = BENEFITS_BUSINESSES.filter(b => WOMEN_CATS.has(b.cat) || SHARED_CATS.has(b.cat));
+import { getCardBenefits } from '../services/api.js';
 
 function CardVisual({ variant }) {
   const isSilver = variant === 'men';
@@ -84,8 +76,39 @@ function BenefitRow({ biz }) {
 
 export default function BeitNaamanPage() {
   const [active, setActive] = useState('men'); // 'men' | 'women'
+  const [benefitsByAudience, setBenefitsByAudience] = useState({ men: [], women: [] });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const benefits = active === 'men' ? menBenefits : womenBenefits;
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    Promise.all([
+      getCardBenefits('beit-naaman-men'),
+      getCardBenefits('beit-naaman-women'),
+    ])
+      .then(([menData, womenData]) => {
+        if (!mounted) return;
+        setBenefitsByAudience({
+          men: Array.isArray(menData.benefits) ? menData.benefits : [],
+          women: Array.isArray(womenData.benefits) ? womenData.benefits : [],
+        });
+        setError('');
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setError(err.message || 'שגיאה בטעינת ההטבות');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const benefits = active === 'men' ? benefitsByAudience.men : benefitsByAudience.women;
 
   return (
     <>
@@ -102,8 +125,8 @@ export default function BeitNaamanPage() {
           {/* Two cards selector */}
           <div style={{ display: 'flex', gap: '1.5rem', justifyContent: 'center', marginBottom: '2.5rem', flexWrap: 'wrap' }}>
             {[
-              { key: 'men',   label: 'גברים', count: menBenefits.length },
-              { key: 'women', label: 'נשים',  count: womenBenefits.length },
+              { key: 'men',   label: 'גברים', count: benefitsByAudience.men.length },
+              { key: 'women', label: 'נשים',  count: benefitsByAudience.women.length },
             ].map(({ key, label, count }) => (
               <button
                 key={key}
@@ -127,7 +150,7 @@ export default function BeitNaamanPage() {
                 </div>
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontFamily: "'Frank Ruhl Libre', serif", fontWeight: 700, fontSize: '1.1rem' }}>{label}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>{count} הטבות</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)' }}>{loading ? 'טוען...' : `${count} הטבות`}</div>
                 </div>
               </button>
             ))}
@@ -139,10 +162,14 @@ export default function BeitNaamanPage() {
               <h2 className="font-display" style={{ margin: 0, fontSize: '1.15rem' }}>
                 הטבות כרטיס {active === 'men' ? 'גברים' : 'נשים'}
               </h2>
-              <span style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{benefits.length} עסקים</span>
+              <span style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{loading ? 'טוען...' : `${benefits.length} עסקים`}</span>
             </div>
             <div>
-              {benefits.map(biz => <BenefitRow key={biz.id} biz={biz} />)}
+              {error ? (
+                <div className="empty-state">{error}</div>
+              ) : loading ? (
+                <div className="empty-state">טוען את ההטבות...</div>
+              ) : benefits.map(biz => <BenefitRow key={biz.id} biz={biz} />)}
             </div>
           </div>
 

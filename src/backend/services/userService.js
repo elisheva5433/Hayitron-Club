@@ -34,6 +34,50 @@ function toTimestampOrNull(value) {
   return value ? value : null;
 }
 
+const VOTING_ROUND_STATUSES = new Set(['draft', 'active', 'closed', 'canceled', 'archived']);
+const VOTING_CANDIDATE_STATUSES = new Set(['active', 'canceled']);
+
+function normalizeVotingRoundStatus(status) {
+  const value = String(status || '').trim().toLowerCase();
+  if (value === 'open') return 'active';
+  if (VOTING_ROUND_STATUSES.has(value)) return value;
+  return 'draft';
+}
+
+function formatTargetMonth(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function defaultVotingEndDate(targetMonth = formatTargetMonth()) {
+  const [year, month] = String(targetMonth || '').split('-').map(Number);
+  const safeYear = Number.isInteger(year) ? year : new Date().getFullYear();
+  const safeMonthIndex = Number.isInteger(month) ? month - 1 : new Date().getMonth();
+  return new Date(safeYear, safeMonthIndex, 25, 23, 59, 59).toISOString();
+}
+
+async function finalizeVotingRound(db, roundId) {
+  const winner = await one(db, `
+    SELECT vc.optionid, COUNT(vv.optionid)::int AS votes
+    FROM voting_candidates vc
+    LEFT JOIN voting_votes vv ON vv.roundid = vc.roundid AND vv.optionid = vc.optionid
+    WHERE vc.roundid = ? AND vc.status = 'active'
+    GROUP BY vc.id, vc.optionid
+    ORDER BY COUNT(vv.optionid) DESC, vc.id ASC
+    LIMIT 1
+  `, [Number(roundId)]);
+  return one(db, "UPDATE voting_rounds SET status = 'closed', finalizedat = CURRENT_TIMESTAMP, winningoptionid = ? WHERE id = ? RETURNING *", [winner?.optionId || '', Number(roundId)]);
+}
+
+async function finalizeExpiredVotingRounds(db) {
+  const { rows } = await db.query("SELECT id FROM voting_rounds WHERE status = 'active' AND endsat <= CURRENT_TIMESTAMP");
+  for (const round of rows) {
+    await finalizeVotingRound(db, round.id);
+  }
+  await db.query("UPDATE voting_rounds SET status = 'archived' WHERE status IN ('closed', 'canceled') AND COALESCE(finalizedat, endsat, createdat) < CURRENT_TIMESTAMP - INTERVAL '30 days'");
+}
+
 async function nextCardNumber(db) {
   for (let suffix = 1; suffix <= 9999; suffix += 1) {
     const cardNumber = `4291 0000 0000 ${String(suffix).padStart(4, '0')}`;
@@ -191,7 +235,7 @@ export async function getAdminSummary() {
       SELECT vv.optionid, COUNT(*) AS count
       FROM voting_votes vv
       JOIN voting_rounds vr ON vr.id = vv.roundid
-      WHERE vr.status = 'open'
+      WHERE vr.status = 'active'
       GROUP BY vv.optionid
       ORDER BY COUNT(*) DESC
     `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'), getVotingState(),
@@ -201,20 +245,20 @@ export async function getAdminSummary() {
 }
 
 async function ensureOpenVotingRound(db) {
-  const openRound = await one(db, "SELECT id FROM voting_rounds WHERE status = 'open' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
+  const openRound = await one(db, "SELECT id FROM voting_rounds WHERE status = 'active' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
   if (openRound) return openRound.id;
 
-  const reopenCandidate = await one(db, "SELECT id FROM voting_rounds WHERE status = 'closed' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
+  const reopenCandidate = await one(db, "SELECT id FROM voting_rounds WHERE status = 'draft' AND startsat <= CURRENT_TIMESTAMP AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1");
   if (reopenCandidate) {
-    await db.query("UPDATE voting_rounds SET status = 'open' WHERE id = ?", [reopenCandidate.id]);
+    await db.query("UPDATE voting_rounds SET status = 'active' WHERE id = ?", [reopenCandidate.id]);
     return reopenCandidate.id;
   }
 
   // Every existing round expired (or none exist) - start a fresh round for the current month.
   const latestRound = await one(db, 'SELECT id FROM voting_rounds ORDER BY id DESC LIMIT 1');
   const now = new Date();
-  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0);
-  const created = await one(db, "INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING id", ['הצבעת מוצר לחודש הבא', endOfMonth.toISOString()]);
+  const targetMonth = formatTargetMonth(now);
+  const created = await one(db, "INSERT INTO voting_rounds (title, targetmonth, startsat, endsat, status) VALUES (?, ?, CURRENT_TIMESTAMP, ?, 'active') RETURNING id", ['הצבעת מוצר לחודש הבא', targetMonth, defaultVotingEndDate(targetMonth)]);
   const sourceCandidates = latestRound
     ? (await db.query('SELECT optionid, name, imagelink, currentprice FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [latestRound.id])).rows
     : [];
@@ -876,15 +920,22 @@ export async function createPurchaseGroupOrder({
 
 export async function getCurrentVotingRound() {
   const db = await getDatabase();
-  let round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+  await finalizeExpiredVotingRounds(db);
+  let round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'active' ORDER BY id DESC LIMIT 1");
   if (!round) {
-    round = await one(db, 'SELECT * FROM voting_rounds ORDER BY id DESC LIMIT 1');
+    round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'closed' ORDER BY id DESC LIMIT 1");
   }
   if (!round) {
     return { round: null, candidates: [], totals: [], selectedOptionId: null };
   }
-  const candidates = (await db.query('SELECT optionid, name, imagelink, currentprice FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [round.id])).rows;
-  const totals = (await db.query('SELECT optionid, COUNT(*) AS count FROM voting_votes WHERE roundid = ? GROUP BY optionid', [round.id])).rows;
+  const candidates = (await db.query("SELECT optionid, name, imagelink, currentprice, status FROM voting_candidates WHERE roundid = ? ORDER BY id ASC", [round.id])).rows;
+  const totals = (await db.query(`
+    SELECT vv.optionid, COUNT(*) AS count
+    FROM voting_votes vv
+    JOIN voting_candidates vc ON vc.roundid = vv.roundid AND vc.optionid = vv.optionid
+    WHERE vv.roundid = ? AND vc.status = 'active'
+    GROUP BY vv.optionid
+  `, [round.id])).rows;
   return { round, candidates, totals, selectedOptionId: null };
 }
 
@@ -898,12 +949,11 @@ export async function getVotingState(userEmail) {
   const votingWindowOpen = (setting?.value || '1') === '1';
   const now = new Date();
   const roundEnded = base.round.endsAt ? new Date(base.round.endsAt) <= now : false;
-  if (roundEnded && base.round.status === 'open') {
-    await db.query("UPDATE voting_rounds SET status = 'closed' WHERE id = ?", [base.round.id]);
-    base.round.status = 'closed';
+  if (roundEnded && base.round.status === 'active') {
+    base.round = await finalizeVotingRound(db, base.round.id);
   }
   base.votingWindowOpen = votingWindowOpen;
-  base.votingOpen = votingWindowOpen && base.round.status === 'open' && !roundEnded;
+  base.votingOpen = votingWindowOpen && base.round.status === 'active' && !roundEnded;
   if (userEmail) {
     const selected = await one(db, 'SELECT optionid FROM voting_votes WHERE roundid = ? AND useremail = ?', [base.round.id, String(userEmail).trim().toLowerCase()]);
     base.selectedOptionId = selected?.optionId || null;
@@ -937,7 +987,7 @@ export async function castUserVote({ optionId, userEmail }) {
     error.statusCode = 403;
     throw error;
   }
-  const candidate = await one(db, 'SELECT 1 FROM voting_candidates WHERE roundid = ? AND optionid = ?', [state.round.id, safeOption]);
+  const candidate = await one(db, "SELECT 1 FROM voting_candidates WHERE roundid = ? AND optionid = ? AND status = 'active'", [state.round.id, safeOption]);
   if (!candidate) {
     const error = new Error('אפשרות ההצבעה לא נמצאה');
     error.statusCode = 404;
@@ -953,9 +1003,30 @@ export async function castUserVote({ optionId, userEmail }) {
   return getVotingState(safeEmail);
 }
 
-export async function getVotingRoundsAdmin() {
+export async function getVotingRoundsAdmin({ status = 'work', query = '' } = {}) {
   const db = await getDatabase();
-  const rounds = (await db.query('SELECT * FROM voting_rounds ORDER BY id DESC')).rows;
+  await finalizeExpiredVotingRounds(db);
+  const safeStatus = String(status || 'work').trim().toLowerCase();
+  const safeQuery = String(query || '').trim();
+  const where = [];
+  const values = [];
+
+  if (safeStatus === 'work') {
+    where.push("status IN ('active', 'draft')");
+  } else if (['draft', 'active', 'closed', 'canceled', 'archived'].includes(safeStatus)) {
+    where.push('status = ?');
+    values.push(safeStatus);
+  } else if (safeStatus !== 'all') {
+    where.push("status IN ('active', 'draft')");
+  }
+
+  if (safeQuery) {
+    values.push(`%${safeQuery}%`, `%${safeQuery}%`);
+    where.push(`(title ILIKE $${values.length - 1} OR targetmonth ILIKE $${values.length})`);
+  }
+
+  const sql = `SELECT * FROM voting_rounds ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC`;
+  const rounds = (await db.query(sql, values)).rows;
   const results = [];
   for (const round of rounds) {
     const candidates = (await db.query('SELECT * FROM voting_candidates WHERE roundid = ? ORDER BY id ASC', [round.id])).rows;
@@ -970,19 +1041,35 @@ export async function getVotingRoundsAdmin() {
 }
 
 async function closeOtherOpenVotingRounds(db, exceptRoundId) {
-  await db.query("UPDATE voting_rounds SET status = 'closed' WHERE status = 'open' AND id != ?", [Number(exceptRoundId) || 0]);
+  const { rows } = await db.query("SELECT id FROM voting_rounds WHERE status = 'active' AND id != ?", [Number(exceptRoundId) || 0]);
+  for (const round of rows) {
+    await finalizeVotingRound(db, round.id);
+  }
 }
 
-export async function createVotingRoundAdmin({ title, endsAt }) {
+export async function createVotingRoundAdmin({ title, targetMonth, startsAt, endsAt, status = 'draft' }) {
   const db = await getDatabase();
   const safeTitle = String(title || '').trim();
-  if (!safeTitle || !endsAt) {
+  const safeTargetMonth = String(targetMonth || formatTargetMonth()).trim();
+  const safeStatus = normalizeVotingRoundStatus(status);
+  const safeStartsAt = startsAt ? new Date(startsAt).toISOString() : new Date().toISOString();
+  const safeEndsAt = endsAt ? new Date(endsAt).toISOString() : defaultVotingEndDate(safeTargetMonth);
+  if (!safeTitle || !safeEndsAt) {
     const error = new Error('יש להזין כותרת ותאריך סיום לסבב ההצבעה');
     error.statusCode = 400;
     throw error;
   }
-  const round = await one(db, "INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING *", [safeTitle, new Date(endsAt).toISOString()]);
-  await closeOtherOpenVotingRounds(db, round.id);
+  if (new Date(safeEndsAt) <= new Date(safeStartsAt)) {
+    const error = new Error('תאריך הסיום חייב להיות אחרי תאריך הפתיחה');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (safeStatus === 'active') {
+    const error = new Error('סבב חדש נוצר כטיוטה. יש להוסיף מועמדים ואז לפתוח אותו.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const round = await one(db, 'INSERT INTO voting_rounds (title, targetmonth, startsat, endsat, status, allowvotechange) VALUES (?, ?, ?, ?, ?, TRUE) RETURNING *', [safeTitle, safeTargetMonth, safeStartsAt, safeEndsAt, safeStatus]);
   return { ...round, candidates: [] };
 }
 
@@ -997,10 +1084,32 @@ export async function updateVotingRound(roundId, payload = {}) {
   const next = {
     title: payload.title ?? current.title,
     endsAt: payload.endsAt ?? current.endsAt,
+    startsAt: payload.startsAt ?? current.startsAt,
+    targetMonth: payload.targetMonth ?? current.targetMonth,
+    allowVoteChange: true,
     status: payload.status ?? current.status,
   };
-  const updated = await one(db, 'UPDATE voting_rounds SET title = ?, endsat = ?, status = ? WHERE id = ? RETURNING *', [String(next.title || '').trim(), new Date(next.endsAt).toISOString(), String(next.status || 'open'), Number(roundId)]);
-  if (updated.status === 'open') {
+  const nextStatus = normalizeVotingRoundStatus(next.status);
+  if (nextStatus === 'active' && new Date(next.endsAt) <= new Date()) {
+    const error = new Error('לא ניתן לפתוח סבב שתאריך הסיום שלו עבר');
+    error.statusCode = 400;
+    throw error;
+  }
+  if ((current.status === 'canceled' || current.status === 'archived') && nextStatus !== current.status) {
+    const error = new Error('לא ניתן לפתוח מחדש סבב שבוטל');
+    error.statusCode = 400;
+    throw error;
+  }
+  const candidateCount = await one(db, "SELECT COUNT(*)::int AS count FROM voting_candidates WHERE roundid = ? AND status = 'active'", [Number(roundId)]);
+  if (nextStatus === 'active' && Number(candidateCount?.count || 0) === 0) {
+    const error = new Error('לא ניתן לפתוח סבב פעיל ללא מועמדים');
+    error.statusCode = 400;
+    throw error;
+  }
+  const updated = nextStatus === 'closed'
+    ? await finalizeVotingRound(db, Number(roundId))
+    : await one(db, 'UPDATE voting_rounds SET title = ?, targetmonth = ?, startsat = ?, endsat = ?, status = ?, allowvotechange = ?, finalizedat = NULL, winningoptionid = ? WHERE id = ? RETURNING *', [String(next.title || '').trim(), String(next.targetMonth || '').trim(), new Date(next.startsAt).toISOString(), new Date(next.endsAt).toISOString(), nextStatus, Boolean(next.allowVoteChange), nextStatus === 'active' ? '' : current.winningOptionId || '', Number(roundId)]);
+  if (updated.status === 'active') {
     await closeOtherOpenVotingRounds(db, updated.id);
   }
   return updated;
@@ -1008,6 +1117,16 @@ export async function updateVotingRound(roundId, payload = {}) {
 
 export async function deleteVotingRound(roundId) {
   const db = await getDatabase();
+  const current = await one(db, 'SELECT * FROM voting_rounds WHERE id = ?', [Number(roundId)]);
+  if (!current) {
+    const error = new Error('סבב הצבעה לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (current.status !== 'draft') {
+    const updated = await one(db, "UPDATE voting_rounds SET status = 'canceled' WHERE id = ? RETURNING id, status", [Number(roundId)]);
+    return { deleted: false, archived: true, id: updated.id, status: updated.status };
+  }
   const voteCount = await one(db, 'SELECT COUNT(*)::int AS count FROM voting_votes WHERE roundid = ?', [Number(roundId)]);
   if (Number(voteCount?.count || 0) > 0) {
     const error = new Error('לא ניתן למחוק סבב שכבר יש בו הצבעות. ניתן לסגור אותו במקום.');
@@ -1038,6 +1157,12 @@ export async function createVotingCandidate({ roundId, name, imageLink = '', ima
     error.statusCode = 404;
     throw error;
   }
+  const fullRound = await one(db, 'SELECT status FROM voting_rounds WHERE id = ?', [safeRoundId]);
+  if (fullRound.status !== 'draft') {
+    const error = new Error('ניתן להוסיף מועמדים רק לסבב במצב טיוטה');
+    error.statusCode = 400;
+    throw error;
+  }
   const resolvedImage = saveBase64Image(imageBase64, 'voting-candidate') || String(imageLink || '').trim();
   const optionId = `c${Date.now()}`;
   return one(db, 'INSERT INTO voting_candidates (roundid, optionid, name, imagelink, currentprice) VALUES (?, ?, ?, ?, ?) RETURNING *', [safeRoundId, optionId, safeName, resolvedImage, String(currentPrice || '').trim()]);
@@ -1045,22 +1170,45 @@ export async function createVotingCandidate({ roundId, name, imageLink = '', ima
 
 export async function updateVotingCandidate(candidateId, payload = {}) {
   const db = await getDatabase();
-  const current = await one(db, 'SELECT * FROM voting_candidates WHERE id = ?', [Number(candidateId)]);
+  const current = await one(db, 'SELECT vc.*, vr.status AS roundstatus FROM voting_candidates vc JOIN voting_rounds vr ON vr.id = vc.roundid WHERE vc.id = ?', [Number(candidateId)]);
   if (!current) {
     const error = new Error('מועמד לא נמצא');
     error.statusCode = 404;
+    throw error;
+  }
+  const requestedStatus = payload.status === undefined ? current.status : String(payload.status || '').trim();
+  const statusOnlyUpdate = Object.keys(payload).every((key) => ['status'].includes(key));
+  if (current.roundstatus !== 'draft' && !statusOnlyUpdate) {
+    const error = new Error('ניתן לערוך פרטי מועמד רק בסבב טיוטה');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (current.roundstatus === 'closed' || current.roundstatus === 'canceled' || current.roundstatus === 'archived') {
+    const error = new Error('לא ניתן לשנות מועמד בסבב שנסגר או בוטל');
+    error.statusCode = 400;
     throw error;
   }
   const next = {
     name: payload.name ?? current.name,
     imageLink: saveBase64Image(payload.imageBase64, 'voting-candidate') || payload.imageLink || current.imageLink,
     currentPrice: payload.currentPrice ?? current.currentPrice,
+    status: VOTING_CANDIDATE_STATUSES.has(requestedStatus) ? requestedStatus : current.status,
   };
-  return one(db, 'UPDATE voting_candidates SET name = ?, imagelink = ?, currentprice = ? WHERE id = ? RETURNING *', [String(next.name || '').trim(), String(next.imageLink || '').trim(), String(next.currentPrice || '').trim(), Number(candidateId)]);
+  return one(db, 'UPDATE voting_candidates SET name = ?, imagelink = ?, currentprice = ?, status = ? WHERE id = ? RETURNING *', [String(next.name || '').trim(), String(next.imageLink || '').trim(), String(next.currentPrice || '').trim(), next.status, Number(candidateId)]);
 }
 
 export async function deleteVotingCandidate(candidateId) {
   const db = await getDatabase();
+  const current = await one(db, 'SELECT vc.*, vr.status AS roundstatus FROM voting_candidates vc JOIN voting_rounds vr ON vr.id = vc.roundid WHERE vc.id = ?', [Number(candidateId)]);
+  if (!current) {
+    const error = new Error('מועמד לא נמצא');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (current.roundstatus !== 'draft') {
+    const updated = await one(db, "UPDATE voting_candidates SET status = 'canceled' WHERE id = ? RETURNING id, status", [Number(candidateId)]);
+    return { deleted: false, canceled: true, id: updated.id, status: updated.status };
+  }
   const removed = await one(db, 'DELETE FROM voting_candidates WHERE id = ? RETURNING id', [Number(candidateId)]);
   if (!removed) {
     const error = new Error('מועמד לא נמצא');

@@ -88,6 +88,7 @@ export default function CommunityPage() {
   const [voteCandidates, setVoteCandidates] = useState([]);
   const [votingOpen, setVotingOpen] = useState(false);
   const [votingWindowOpen, setVotingWindowOpen] = useState(true);
+  const [voteMessage, setVoteMessage] = useState('');
 
   const [contentItems, setContentItems] = useState([]);
   const [archiveItems, setArchiveItems] = useState([]);
@@ -118,7 +119,7 @@ export default function CommunityPage() {
         setVotes(nextVotes);
         setVotedId(votesData.selectedOptionId || null);
         setVoteRound(votesData.round || null);
-        setVoteCandidates(votesData.candidates || []);
+        setVoteCandidates((votesData.candidates || []).filter((candidate) => candidate.status !== 'canceled'));
         setVotingOpen(Boolean(votesData.votingOpen));
         setVotingWindowOpen(votesData.votingWindowOpen !== false);
         setContentItems(contentData.content || []);
@@ -178,6 +179,7 @@ export default function CommunityPage() {
   async function castVote(optionId) {
     if (!isAuthenticated) return;
     try {
+      setVoteMessage('');
       const data = await submitVote({ optionId, userEmail: member.email });
       const map = {};
       (data.votes || []).forEach((item) => {
@@ -186,10 +188,12 @@ export default function CommunityPage() {
       setVotes(map);
       setVotedId(data.selectedOptionId || null);
       setVoteRound(data.round || null);
-      setVoteCandidates(data.candidates || []);
+      setVoteCandidates((data.candidates || []).filter((candidate) => candidate.status !== 'canceled'));
       setVotingOpen(Boolean(data.votingOpen));
       setVotingWindowOpen(data.votingWindowOpen !== false);
-    } catch {}
+    } catch (error) {
+      setVoteMessage(error.message || 'לא ניתן לשמור את ההצבעה');
+    }
   }
 
   async function openCheckout(product) {
@@ -453,6 +457,7 @@ export default function CommunityPage() {
                         padding: '0.9rem 1rem',
                         position: 'relative',
                         overflow: 'hidden',
+                        cursor: 'pointer',
                       }}
                     >
                       <div style={{ position: 'absolute', inset: 0, left: `${100 - pct}%`, background: 'rgba(47,111,98,0.08)' }} />
@@ -473,6 +478,7 @@ export default function CommunityPage() {
               {!isAuthenticated ? <p style={{ color: 'var(--ink-soft)' }}>רק משתמשים רשומים יכולים להצביע.</p> : null}
               {votingClosed ? <p style={{ color: 'var(--coral)' }}>{votingWindowOpen ? 'ההצבעה נסגרה ואי אפשר לשנות בחירה.' : 'חלון ההצבעה סגור כרגע על ידי מנהל המערכת.'}</p> : null}
               {votedId && !votingClosed ? <p style={{ color: 'var(--teal)' }}>ההצבעה נשמרה. אפשר לשנות בחירה כל עוד הסבב פתוח.</p> : null}
+              {voteMessage ? <p style={{ color: 'var(--coral)' }}>{voteMessage}</p> : null}
             </>
           ) : null}
 

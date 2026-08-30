@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BENEFITS_BUSINESSES } from '../data/benefitsData.js';
+import { getBenefits } from '../services/api.js';
 import { sanitizeText, normalizePartnerKey, normalizeSearchValue, matchesBusinessName } from '../utils/benefitsCatalog.js';
 
 function getLogoFallbackLabel(name) {
@@ -43,10 +43,36 @@ function BizCard({ biz, filterQuery }) {
 }
 
 function BenefitsPage() {
+  const [sourceBusinesses, setSourceBusinesses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    getBenefits()
+      .then((data) => {
+        if (!active) return;
+        setSourceBusinesses(Array.isArray(data.benefits) ? data.benefits : []);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message || 'שגיאה בטעינת ההטבות');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const businesses = useMemo(() => {
     const deduped = new Map();
 
-    for (const biz of BENEFITS_BUSINESSES) {
+    for (const biz of sourceBusinesses) {
       const key = normalizePartnerKey(biz.name);
       const existing = deduped.get(key);
 
@@ -65,7 +91,7 @@ function BenefitsPage() {
     }
 
     return Array.from(deduped.values());
-  }, []);
+  }, [sourceBusinesses]);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const search = searchParams.get('search') || '';
@@ -146,12 +172,16 @@ function BenefitsPage() {
             </button>
           </div>
 
-          <p style={{ margin: '0 0 1rem', fontSize: '0.9rem', color: 'var(--ink-soft)' }}>{filtered.length} עסקים שותפים נמצאו</p>
+          <p style={{ margin: '0 0 1rem', fontSize: '0.9rem', color: 'var(--ink-soft)' }}>{loading ? 'טוען עסקים...' : `${filtered.length} עסקים שותפים נמצאו`}</p>
 
-          {filtered.length > 0 ? (
+          {error ? (
+            <div className="empty-state">{error}</div>
+          ) : filtered.length > 0 ? (
             <div className="grid-3">
               {filtered.map((b) => <BizCard key={b.id} biz={b} filterQuery={searchParams.toString() ? `?${searchParams.toString()}` : ''} />)}
             </div>
+          ) : loading ? (
+            <div className="empty-state">טוען את קטלוג ההטבות...</div>
           ) : (
             <div className="empty-state">לא נמצאו תוצאות לחיפוש הזה.</div>
           )}

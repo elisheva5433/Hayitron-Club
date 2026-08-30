@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import authRoutes from './src/backend/routes/authRoutes.js';
 import adminAuthRoutes from './src/backend/routes/adminAuthRoutes.js';
 import adminRoutes from './src/backend/routes/adminRoutes.js';
+import benefitRoutes from './src/backend/routes/benefitRoutes.js';
 import cardRoutes from './src/backend/routes/cardRoutes.js';
 import { requireAdminJwt } from './src/backend/middleware/authMiddleware.js';
 
@@ -16,6 +17,7 @@ const __dirname = path.dirname(__filename);
 app.use(express.json({ limit: '10mb' }));
 
 app.use('/api', authRoutes);
+app.use('/api/benefits', benefitRoutes);
 app.use('/api/cards', cardRoutes);
 app.use('/api/admin/auth', adminAuthRoutes);
 app.use('/api/admin', requireAdminJwt, adminRoutes);

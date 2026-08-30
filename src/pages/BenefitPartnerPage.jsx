@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { BENEFITS_BUSINESSES, BUSINESS_DESCRIPTIONS } from '../data/benefitsData.js';
+import { getBenefits } from '../services/api.js';
 
 function sanitizeText(value) {
   const text = String(value || '');
@@ -41,10 +41,10 @@ function toDistinctBranches(branches) {
 }
 
 function getReliablePromoText(partnerName, category, perk) {
-  const description = BUSINESS_DESCRIPTIONS[partnerName];
+  const description = partnerName?.description;
   if (description) return description;
 
-  const safeName = sanitizeText(partnerName || 'בית העסק');
+  const safeName = sanitizeText(partnerName?.name || 'בית העסק');
   const safeCategory = sanitizeText(category || 'מגוון מוצרים');
   const safePerk = sanitizeText(perk || 'הטבת מועדון');
 
@@ -54,8 +54,33 @@ function getReliablePromoText(partnerName, category, perk) {
 function BenefitPartnerPage() {
   const { businessId } = useParams();
   const [logoFailed, setLogoFailed] = useState(false);
+  const [businesses, setBusinesses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const businesses = BENEFITS_BUSINESSES;
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLogoFailed(false);
+    getBenefits()
+      .then((data) => {
+        if (!active) return;
+        setBusinesses(Array.isArray(data.benefits) ? data.benefits : []);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message || 'שגיאה בטעינת ההטבה');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [businessId]);
+
   const selected = businesses.find((biz) => biz.id === businessId);
 
   const partnerKey = normalizePartnerKey(selected?.name);
@@ -76,13 +101,25 @@ function BenefitPartnerPage() {
       ? phones.join(' | ')
       : 'לא זמין במאגר הנתונים הנוכחי';
 
-  if (!selected) {
+  if (loading) {
+    return (
+      <section className="section-pad">
+        <div className="container">
+          <div className="card card-body" style={{ textAlign: 'center' }}>
+            <h2 className="font-display" style={{ marginTop: 0 }}>טוען את פרטי העסק...</h2>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (error || !selected) {
     return (
       <section className="section-pad">
         <div className="container">
           <div className="card card-body" style={{ textAlign: 'center' }}>
             <h2 className="font-display" style={{ marginTop: 0 }}>העסק לא נמצא</h2>
-            <p style={{ color: 'var(--ink-soft)' }}>ייתכן שהקישור ישן או שהעסק הוסר מהמאגר.</p>
+            <p style={{ color: 'var(--ink-soft)' }}>{error || 'ייתכן שהקישור ישן או שהעסק הוסר מהמאגר.'}</p>
             <Link className="btn-primary" to="/benefits">חזרה למועדון העסקים השותפים</Link>
           </div>
         </div>
@@ -146,7 +183,7 @@ function BenefitPartnerPage() {
 
                 <div className="partner-promo-box">
                   <h4 style={{ marginTop: 0, marginBottom: '0.5rem' }}>הכירו את {sanitizeText(selected.name)}</h4>
-                  <p style={{ margin: 0, color: 'var(--ink-soft)' }}>{getReliablePromoText(selected.name, selected.cat, selected.perk)}</p>
+                  <p style={{ margin: 0, color: 'var(--ink-soft)' }}>{getReliablePromoText(selected, selected.cat, selected.perk)}</p>
                 </div>
               </div>
             </article>

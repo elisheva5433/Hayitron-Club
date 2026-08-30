@@ -74,6 +74,14 @@ export async function getCardBenefits(cardId) {
   return request(`/api/cards/${encodeURIComponent(cardId)}/benefits`, { method: 'GET' });
 }
 
+export async function getBenefits() {
+  return request('/api/benefits', { method: 'GET' });
+}
+
+export async function getBenefit(benefitId) {
+  return request(`/api/benefits/${encodeURIComponent(benefitId)}`, { method: 'GET' });
+}
+
 export async function topupBalance(email, amount) {
   return request('/api/topup', {
     method: 'POST',
@@ -127,8 +135,11 @@ export async function updateVotingWindow(votingOpen) {
   });
 }
 
-export async function getAdminVotingRounds() {
-  return adminRequest('/api/admin/voting-rounds', { method: 'GET' });
+export async function getAdminVotingRounds({ status = 'work', query = '' } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (query) params.set('q', query);
+  return adminRequest(`/api/admin/voting-rounds?${params.toString()}`, { method: 'GET' });
 }
 
 export async function createAdminVotingRound(payload) {

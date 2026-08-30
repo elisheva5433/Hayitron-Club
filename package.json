@@ -11,6 +11,7 @@
     "test": "node --test --test-concurrency=1",
     "test:ui": "vitest run",
     "test:ui:watch": "vitest",
+    "db:seed": "node scripts/seed-database.mjs",
     "logos:localize": "node scripts/localize-logos.mjs",
     "logos:assert-local": "node scripts/assert-local-logos.mjs"
   },

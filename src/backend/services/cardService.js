@@ -1,6 +1,6 @@
 import { getDatabase } from '../db/database.js';
 
-function parseBenefit(row) {
+export function parseBenefit(row) {
   try {
     return JSON.parse(row.detailsJson);
   } catch {
@@ -20,6 +20,24 @@ export async function getCards() {
   const db = await getDatabase();
   const { rows } = await db.query("SELECT * FROM cards ORDER BY CASE id WHEN 'basic' THEN 1 WHEN 'beit-naaman-men' THEN 2 WHEN 'beit-naaman-women' THEN 3 ELSE 4 END");
   return rows;
+}
+
+export async function getBenefits() {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT * FROM benefits ORDER BY businessname');
+  return rows.map(parseBenefit);
+}
+
+export async function getBenefitById(benefitId) {
+  const db = await getDatabase();
+  const { rows } = await db.query('SELECT * FROM benefits WHERE id = ?', [benefitId]);
+  const benefit = rows[0];
+  if (!benefit) {
+    const error = new Error('ההטבה לא נמצאה');
+    error.statusCode = 404;
+    throw error;
+  }
+  return parseBenefit(benefit);
 }
 
 export async function getCardBenefits(cardId) {

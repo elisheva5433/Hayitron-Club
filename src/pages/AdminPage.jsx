@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import AdminRecordsPanel from '../components/AdminRecordsPanel';
 import {
   createBanner,
   createBroadcast,
@@ -57,6 +58,28 @@ import {
 import * as XLSX from 'xlsx';
 
 const CHART_COLORS = ['#2f6f62', '#c9a050', '#c1483d', '#6c7a9a', '#184f41'];
+
+const VOTING_STATUS_LABELS = {
+  draft: 'טיוטה',
+  active: 'פעיל',
+  closed: 'סגור',
+  canceled: 'מבוטל',
+  archived: 'מבוטל',
+  open: 'פעיל',
+};
+
+function getNextMonthValue() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 2).padStart(2, '0')}`;
+}
+
+function getDefaultVotingEndDate(monthValue = getNextMonthValue()) {
+  const [year, month] = String(monthValue || '').split('-').map(Number);
+  const safeYear = Number.isInteger(year) ? year : new Date().getFullYear();
+  const safeMonthIndex = Number.isInteger(month) ? month - 1 : new Date().getMonth();
+  const endDate = new Date(safeYear, safeMonthIndex, 25);
+  return endDate.toISOString().slice(0, 10);
+}
 
 function AdminPage() {
   const [users, setUsers] = useState([]);
@@ -112,7 +135,10 @@ function AdminPage() {
   const [threadReplies, setThreadReplies] = useState([]);
   const [threadRepliesLoading, setThreadRepliesLoading] = useState(false);
   const [votingRounds, setVotingRounds] = useState([]);
-  const [newRoundForm, setNewRoundForm] = useState({ title: 'הצבעת מוצר לחודש הבא', endsAt: '' });
+  const [votingRoundTab, setVotingRoundTab] = useState('work');
+  const [votingRoundSearch, setVotingRoundSearch] = useState('');
+  const [showCanceledCandidatesByRound, setShowCanceledCandidatesByRound] = useState({});
+  const [newRoundForm, setNewRoundForm] = useState({ title: 'הצבעת מוצר לחודש הבא', targetMonth: getNextMonthValue(), endsAt: getDefaultVotingEndDate() });
   const [candidateForms, setCandidateForms] = useState({});
   const [editingCandidateId, setEditingCandidateId] = useState(null);
   const [editingCandidateForm, setEditingCandidateForm] = useState({ name: '', imageLink: '', imageBase64: '', currentPrice: '' });
@@ -143,7 +169,7 @@ function AdminPage() {
         setContentItems(contentData.items || []);
         const announcementsData = await getAdminAnnouncements();
         setAnnouncements(announcementsData.announcements || []);
-        const votingRoundsData = await getAdminVotingRounds();
+        const votingRoundsData = await getAdminVotingRounds({ status: 'work' });
         setVotingRounds(votingRoundsData.rounds || []);
       } catch (err) {
         setError(err.message);
@@ -154,6 +180,26 @@ function AdminPage() {
 
     loadAdmin();
   }, []);
+
+  useEffect(() => {
+    if (!error) return undefined;
+    const timer = window.setTimeout(() => setError(''), 7000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
+
+  useEffect(() => {
+    let mounted = true;
+    getAdminVotingRounds({ status: votingRoundTab, query: votingRoundSearch })
+      .then((data) => {
+        if (mounted) setVotingRounds(data.rounds || []);
+      })
+      .catch((err) => {
+        if (mounted) setError(err.message);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [votingRoundTab, votingRoundSearch]);
 
   async function refreshUsersAndSummary() {
     const [summaryData, usersData, auditData, ordersData] = await Promise.all([
@@ -178,7 +224,7 @@ function AdminPage() {
     setContentItems(contentData.items || []);
     const announcementsData = await getAdminAnnouncements();
     setAnnouncements(announcementsData.announcements || []);
-    const votingRoundsData = await getAdminVotingRounds();
+    const votingRoundsData = await getAdminVotingRounds({ status: votingRoundTab, query: votingRoundSearch });
     setVotingRounds(votingRoundsData.rounds || []);
   }
 
@@ -515,7 +561,8 @@ function AdminPage() {
     }
     try {
       await createAdminVotingRound(newRoundForm);
-      setNewRoundForm({ title: 'הצבעת מוצר לחודש הבא', endsAt: '' });
+      const nextMonth = getNextMonthValue();
+      setNewRoundForm({ title: 'הצבעת מוצר לחודש הבא', targetMonth: nextMonth, endsAt: getDefaultVotingEndDate(nextMonth) });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -532,7 +579,8 @@ function AdminPage() {
   }
 
   async function handleVotingRoundDelete(round) {
-    const confirmed = window.confirm(`למחוק את סבב ההצבעה "${round.title}"?`);
+    const isDraft = round.status === 'draft';
+    const confirmed = window.confirm(isDraft ? `למחוק את סבב ההצבעה "${round.title}"?` : `לא ניתן למחוק סבב שאינו טיוטה. להעביר את "${round.title}" למצב מבוטל?`);
     if (!confirmed) {
       return;
     }
@@ -619,6 +667,15 @@ function AdminPage() {
     }
     try {
       await deleteAdminVotingCandidate(candidateId);
+      await refreshUsersAndSummary();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleCandidateRestore(candidateId) {
+    try {
+      await updateAdminVotingCandidate(candidateId, { status: 'active' });
       await refreshUsersAndSummary();
     } catch (err) {
       setError(err.message);
@@ -925,6 +982,15 @@ function AdminPage() {
 
   const filteredGroups = groups.filter((group) => matchesGroupTab(group, groupTab));
 
+  const VOTING_ROUND_TABS = [
+    { id: 'work', label: 'פעילים וטיוטות', match: (round) => ['active', 'draft'].includes(round.status) },
+    { id: 'active', label: 'פעילים', match: (round) => round.status === 'active' },
+    { id: 'draft', label: 'טיוטות', match: (round) => round.status === 'draft' },
+    { id: 'closed', label: 'סגורים', match: (round) => round.status === 'closed' },
+    { id: 'canceled', label: 'מבוטלים', match: (round) => round.status === 'canceled' },
+    { id: 'archived', label: 'ארכיון', match: (round) => round.status === 'archived' },
+  ];
+
   if (loading) {
     return <section className="section-pad"><div className="container">טוען נתוני ניהול...</div></section>;
   }
@@ -941,6 +1007,15 @@ function AdminPage() {
 
   return (
     <>
+      {error ? (
+        <div className="admin-toast-error" role="alert" aria-live="assertive">
+          <div>
+            <strong>שגיאה</strong>
+            <span>{error}</span>
+          </div>
+          <button type="button" onClick={() => setError('')} aria-label="סגירת הודעת שגיאה">×</button>
+        </div>
+      ) : null}
       <section style={{ background: 'var(--ink)', color: 'white', padding: '3.5rem 0' }}>
         <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
@@ -953,7 +1028,6 @@ function AdminPage() {
 
       <section className="section-pad">
         <div className="container">
-          {error && <div style={{ color: 'var(--coral)', marginBottom: '1rem', fontWeight: 600 }}>{error}</div>}
           {newsletterDelivery ? (
             <div style={{ marginBottom: '1rem', padding: '0.85rem 1rem', borderRadius: '12px', background: 'rgba(47,111,98,0.08)' }}>
               <strong>סטטוס דיוור:</strong> {newsletterDelivery.provider === 'resend' ? `נשלח ל-${newsletterDelivery.delivered} נמענים תקינים מתוך ${newsletterDelivery.requestedRecipients || newsletterDelivery.delivered}` : `לא נשלח. חסר חיבור פעיל ל-Resend, ${newsletterDelivery.skipped} נמענים דולגו`}
@@ -1017,34 +1091,73 @@ function AdminPage() {
                   </button>
                 </div>
               </div>
-              <form onSubmit={handleCreateVotingRound} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.65rem', marginBottom: '1.25rem', alignItems: 'start' }}>
+              <form onSubmit={handleCreateVotingRound} style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 0.8fr auto', gap: '0.65rem', marginBottom: '1.25rem', alignItems: 'start' }}>
                 <input placeholder="כותרת סבב ההצבעה" value={newRoundForm.title} onChange={(event) => setNewRoundForm((current) => ({ ...current, title: event.target.value }))} />
-                <input type="date" value={newRoundForm.endsAt} onChange={(event) => setNewRoundForm((current) => ({ ...current, endsAt: event.target.value }))} />
-                <button className="btn-primary" type="submit" style={{ marginTop: 0 }}>פתח סבב חדש</button>
+                <input type="month" value={newRoundForm.targetMonth} onChange={(event) => setNewRoundForm((current) => ({ ...current, targetMonth: event.target.value, endsAt: getDefaultVotingEndDate(event.target.value) }))} aria-label="חודש יעד" />
+                <input type="date" value={newRoundForm.endsAt} onChange={(event) => setNewRoundForm((current) => ({ ...current, endsAt: event.target.value }))} aria-label="תאריך סיום" />
+                <button className="btn-primary" type="submit" style={{ marginTop: 0 }}>צור טיוטה</button>
               </form>
 
-              <div style={{ display: 'grid', gap: '1rem' }}>
-                {votingRounds.length ? votingRounds.map((round) => (
-                  <div key={round.id} className="tile">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <AdminRecordsPanel
+                tabs={VOTING_ROUND_TABS}
+                records={votingRounds}
+                activeTab={votingRoundTab}
+                onTabChange={setVotingRoundTab}
+                searchValue={votingRoundSearch}
+                onSearchChange={setVotingRoundSearch}
+                searchPlaceholder="חיפוש לפי שם סבב או חודש"
+                pageSize={10}
+                getRecordId={(round) => round.id}
+                getRecordSearchText={(round) => `${round.title || ''} ${round.targetMonth || ''} ${(round.candidates || []).map((candidate) => candidate.name).join(' ')}`}
+                renderSummary={(round) => (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                    <div>
+                      <div style={{ fontWeight: 700 }}>{round.title}</div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
+                        חודש יעד: {round.targetMonth || 'לא צוין'} · עד {String(round.endsAt || '').slice(0, 10)} · סטטוס: {VOTING_STATUS_LABELS[round.status] || round.status}
+                      </div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
+                        {(round.candidates || []).filter((candidate) => candidate.status !== 'canceled').length} מועמדים פעילים · {(round.candidates || []).reduce((sum, candidate) => sum + Number(candidate.voteCount || 0), 0)} קולות
+                        {round.winningOptionId ? ` · זוכה: ${round.candidates.find((candidate) => candidate.optionId === round.winningOptionId)?.name || round.winningOptionId}` : ''}
+                      </div>
+                    </div>
+                    <span className="tag">לחצו לפתיחה</span>
+                  </div>
+                )}
+                renderDetails={(round) => {
+                  const showCanceled = Boolean(showCanceledCandidatesByRound[round.id]);
+                  const candidatesToShow = showCanceled ? round.candidates : (round.candidates || []).filter((candidate) => candidate.status !== 'canceled');
+                  return (
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
                       <div>
-                        <div style={{ fontWeight: 700 }}>{round.title}</div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
-                          עד {String(round.endsAt || '').slice(0, 10)} · סטטוס: {round.status === 'open' ? 'פעיל' : 'סגור'}
+                          ניתן לשנות בחירה עד סגירת הסבב
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        {round.status !== 'open' ? (
-                          <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'open')}>פתח סבב זה</button>
+                        {round.status !== 'active' && round.status !== 'closed' && round.status !== 'canceled' ? (
+                          <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'active')}>פתח סבב זה</button>
+                        ) : round.status === 'active' ? (
+                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'closed')}>סגור הצבעה</button>
+                        ) : round.status === 'closed' && new Date(round.endsAt) > new Date() ? (
+                          <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'active')}>פתח מחדש</button>
                         ) : (
-                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'closed')}>סגור סבב</button>
+                          null
                         )}
-                        <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleVotingRoundDelete(round)}>מחיקה</button>
+                        {round.status !== 'closed' ? (
+                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleVotingRoundDelete(round)}>{round.status === 'draft' ? 'מחיקה' : 'ביטול'}</button>
+                        ) : null}
                       </div>
                     </div>
 
                     <div style={{ display: 'grid', gap: '0.6rem', marginBottom: '0.75rem' }}>
-                      {round.candidates.length ? round.candidates.map((candidate) => (
+                      {(round.candidates || []).some((candidate) => candidate.status === 'canceled') ? (
+                        <button className="btn-ghost" style={{ justifySelf: 'start', marginTop: 0, fontSize: '0.78rem' }} type="button" onClick={() => setShowCanceledCandidatesByRound((current) => ({ ...current, [round.id]: !current[round.id] }))}>
+                          {showCanceled ? 'הסתר מועמדים שבוטלו' : 'הצג מועמדים שבוטלו'}
+                        </button>
+                      ) : null}
+                      {candidatesToShow.length ? candidatesToShow.map((candidate) => (
                         <div key={candidate.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'center' }}>
                           {editingCandidateId === candidate.id ? (
                             <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
@@ -1068,12 +1181,19 @@ function AdminPage() {
                                 {candidate.imageLink ? <img src={candidate.imageLink} alt={candidate.name} style={{ width: '46px', height: '46px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)', flexShrink: 0 }} /> : null}
                                 <div>
                                   <div style={{ fontWeight: 700 }}>{candidate.name}</div>
-                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{candidate.currentPrice || 'ללא מחיר'} · {candidate.voteCount} קולות</div>
+                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{candidate.currentPrice || 'ללא מחיר'} · {candidate.voteCount} קולות{candidate.status === 'canceled' ? ' · בוטל' : ''}</div>
                                 </div>
                               </div>
                               <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                <button className="btn-primary" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => startCandidateEdit(candidate)}>עריכה</button>
-                                <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleCandidateDelete(candidate.id)}>מחיקה</button>
+                                {round.status === 'draft' ? (
+                                  <button className="btn-primary" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => startCandidateEdit(candidate)}>עריכה</button>
+                                ) : null}
+                                {round.status === 'active' && candidate.status === 'canceled' ? (
+                                  <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleCandidateRestore(candidate.id)}>החזר לפעילות</button>
+                                ) : null}
+                                {round.status !== 'closed' && candidate.status !== 'canceled' ? (
+                                  <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleCandidateDelete(candidate.id)}>{round.status === 'draft' ? 'מחיקה' : 'ביטול מועמד'}</button>
+                                ) : null}
                               </div>
                             </>
                           )}
@@ -1081,7 +1201,7 @@ function AdminPage() {
                       )) : <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>אין עדיין מועמדים בסבב זה.</div>}
                     </div>
 
-                    <form onSubmit={(event) => handleCandidateSubmit(event, round.id)} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.5rem', alignItems: 'start' }}>
+                    {round.status === 'draft' ? <form onSubmit={(event) => handleCandidateSubmit(event, round.id)} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.5rem', alignItems: 'start' }}>
                       <input placeholder="שם מוצר חדש" value={getCandidateForm(round.id).name} onChange={(event) => updateCandidateForm(round.id, { name: event.target.value })} />
                       <input placeholder="מחיר נוכחי" value={getCandidateForm(round.id).currentPrice} onChange={(event) => updateCandidateForm(round.id, { currentPrice: event.target.value })} />
                       <button className="btn-teal" type="submit" style={{ marginTop: 0 }}>הוסף מועמד</button>
@@ -1089,10 +1209,12 @@ function AdminPage() {
                       {getCandidateForm(round.id).imageBase64 ? (
                         <img src={getCandidateForm(round.id).imageBase64} alt="תצוגה מקדימה" style={{ height: '60px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)', gridColumn: '1 / -1' }} />
                       ) : null}
-                    </form>
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>אין עדיין סבבי הצבעה. פתחו סבב חדש למעלה.</div>}
-              </div>
+                    </form> : <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>מועמדים ניתנים לעריכה רק לפני פתיחת הסבב.</div>}
+                    </div>
+                  );
+                }}
+                emptyText="אין סבבי הצבעה בתצוגה הזו."
+              />
             </div>
           </div>
 

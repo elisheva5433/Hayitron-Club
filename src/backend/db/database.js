@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
-import { BENEFITS_BUSINESSES } from '../../data/benefitsData.js';
+import { BENEFITS_BUSINESSES, BUSINESS_DESCRIPTIONS } from '../../data/benefitsData.js';
 
 const ADMIN_EMAIL = 'admin@hayitron.co.il';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'HayitronAdm!2026';
@@ -34,6 +34,8 @@ const camelCaseColumns = new Map([
   ['orderno', 'orderNo'], ['itemtype', 'itemType'], ['publishedat', 'publishedAt'],
   ['productid', 'productId'], ['groupid', 'groupId'], ['imagelink', 'imageLink'],
   ['maxquantity', 'maxQuantity'], ['opensat', 'opensAt'], ['closedat', 'closedAt'],
+  ['targetmonth', 'targetMonth'], ['allowvotechange', 'allowVoteChange'],
+  ['finalizedat', 'finalizedAt'], ['winningoptionid', 'winningOptionId'],
   ['cardlast4', 'cardLast4'], ['cardholdername', 'cardHolderName'],
   ['cardexpmonth', 'cardExpMonth'], ['cardexpyear', 'cardExpYear'],
   ['gatewayprovider', 'gatewayProvider'], ['gatewaytransactionid', 'gatewayTransactionId'],
@@ -199,8 +201,16 @@ async function executeSchema(db) {
     END
     $migrate_group_orders$;
     DROP TABLE IF EXISTS purchase_group_products CASCADE;
-    CREATE TABLE IF NOT EXISTS voting_rounds (id SERIAL PRIMARY KEY, title TEXT NOT NULL, startsat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, endsat TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'open', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS voting_rounds (id SERIAL PRIMARY KEY, title TEXT NOT NULL, startsat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, endsat TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'draft', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    ALTER TABLE voting_rounds ALTER COLUMN status SET DEFAULT 'draft';
+    ALTER TABLE voting_rounds ADD COLUMN IF NOT EXISTS targetmonth TEXT NOT NULL DEFAULT '';
+    ALTER TABLE voting_rounds ADD COLUMN IF NOT EXISTS allowvotechange BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE voting_rounds ADD COLUMN IF NOT EXISTS finalizedat TIMESTAMPTZ;
+    ALTER TABLE voting_rounds ADD COLUMN IF NOT EXISTS winningoptionid TEXT NOT NULL DEFAULT '';
+    UPDATE voting_rounds SET allowvotechange = TRUE WHERE allowvotechange IS DISTINCT FROM TRUE;
+    UPDATE voting_rounds SET status = 'active' WHERE status = 'open';
     CREATE TABLE IF NOT EXISTS voting_candidates (id SERIAL PRIMARY KEY, roundid INTEGER NOT NULL REFERENCES voting_rounds(id) ON DELETE CASCADE, optionid TEXT NOT NULL, name TEXT NOT NULL, imagelink TEXT NOT NULL DEFAULT '', currentprice TEXT NOT NULL DEFAULT '', createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(roundid, optionid));
+    ALTER TABLE voting_candidates ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
     CREATE TABLE IF NOT EXISTS voting_votes (roundid INTEGER NOT NULL REFERENCES voting_rounds(id) ON DELETE CASCADE, useremail TEXT NOT NULL REFERENCES users(email), optionid TEXT NOT NULL, createdat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (roundid, useremail));
   `);
 }
@@ -225,7 +235,8 @@ async function seedDatabase(db) {
   const womenCategories = new Set(['ביגוד נשים', 'תכשיטים ושעונים', 'בשמים', 'אופנה', 'ריהוט ומזרונים']);
   const sharedCategories = new Set(['כללי', 'מזון', 'אוכל ומסעדנות', 'אופטיקה', 'נעליים', 'בגדי ילדים', 'פנאי ותיירות', 'כלי כתיבה וצעצועים', 'אחר', 'מצעים וכלי בית']);
   for (const business of BENEFITS_BUSINESSES) {
-    await db.query('INSERT INTO benefits (id, businessname, category, region, perk, benefittext, logo, detailsjson) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET businessname = EXCLUDED.businessname, category = EXCLUDED.category, region = EXCLUDED.region, perk = EXCLUDED.perk, benefittext = EXCLUDED.benefittext, logo = EXCLUDED.logo, detailsjson = EXCLUDED.detailsjson', [business.id, business.name, business.cat || '', business.region || '', business.perk || '', business.benefitText || '', business.logo || '', JSON.stringify(business)]);
+    const details = { ...business, description: BUSINESS_DESCRIPTIONS[business.name] || '' };
+    await db.query('INSERT INTO benefits (id, businessname, category, region, perk, benefittext, logo, detailsjson) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET businessname = EXCLUDED.businessname, category = EXCLUDED.category, region = EXCLUDED.region, perk = EXCLUDED.perk, benefittext = EXCLUDED.benefittext, logo = EXCLUDED.logo, detailsjson = EXCLUDED.detailsjson', [business.id, business.name, business.cat || '', business.region || '', business.perk || '', business.benefitText || '', business.logo || '', JSON.stringify(details)]);
     await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['basic', business.id]);
     if (menCategories.has(business.cat) || sharedCategories.has(business.cat)) await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['beit-naaman-men', business.id]);
     if (womenCategories.has(business.cat) || sharedCategories.has(business.cat)) await db.query('INSERT INTO card_benefits (cardid, benefitid) VALUES (?, ?)', ['beit-naaman-women', business.id]);
@@ -243,11 +254,12 @@ async function seedDatabase(db) {
   await db.query("INSERT INTO community_content_items (itemtype, title, text, orderno) VALUES ('survey', 'סקר שוק מוצרי יסוד', 'סקירה חודשית של רמות מחירים בין רשתות מובילות.', 2) ON CONFLICT DO NOTHING");
   await db.query("INSERT INTO community_content_items (itemtype, title, text, orderno) VALUES ('guide', 'איך עובדות קבוצות הרכישה', 'המנהל מעלה מוצרים, הקהילה מצביעה, ולאחר הסגירה מתבצעת רכישה מרוכזת.', 3) ON CONFLICT DO NOTHING");
 
-  const existingRound = await db.query("SELECT id FROM voting_rounds WHERE status = 'open' ORDER BY id DESC LIMIT 1");
+  const existingRound = await db.query("SELECT id FROM voting_rounds WHERE status = 'active' ORDER BY id DESC LIMIT 1");
   if (!existingRound.rowCount) {
     const now = new Date();
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0);
-    const { rows: createdRound } = await db.query("INSERT INTO voting_rounds (title, startsat, endsat, status) VALUES (?, CURRENT_TIMESTAMP, ?, 'open') RETURNING id", ['הצבעת מוצר לחודש הבא', endOfMonth.toISOString()]);
+    const targetMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth(), 25, 23, 59, 59);
+    const { rows: createdRound } = await db.query("INSERT INTO voting_rounds (title, targetmonth, startsat, endsat, status) VALUES (?, ?, CURRENT_TIMESTAMP, ?, 'active') RETURNING id", ['הצבעת מוצר לחודש הבא', targetMonth, endOfMonth.toISOString()]);
     const roundId = createdRound[0].id;
     const candidates = [
       ['stroller', 'עגלת תינוקות פרימיום', '', '₪890 במקום ₪1,450'],

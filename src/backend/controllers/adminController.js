@@ -110,7 +110,7 @@ export async function updateVotingWindowController(req, res) {
 
 export async function votingRoundsController(req, res) {
   try {
-    const rounds = await getVotingRoundsAdmin();
+    const rounds = await getVotingRoundsAdmin({ status: req.query.status, query: req.query.q });
     res.json({ rounds });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת סבבי הצבעה' });
@@ -135,10 +135,12 @@ export async function createVotingRoundController(req, res) {
 
 export async function updateVotingRoundController(req, res) {
   try {
+    const previousRounds = await getVotingRoundsAdmin();
+    const previousRound = previousRounds.find((item) => Number(item.id) === Number(req.params.roundId));
     const round = await updateVotingRound(req.params.roundId, req.body);
     await createAuditLog({
       actorEmail: req.adminUser.email,
-      action: 'VOTING_ROUND_UPDATE',
+      action: previousRound?.status === 'closed' && round.status === 'active' ? 'VOTING_ROUND_REOPEN' : 'VOTING_ROUND_UPDATE',
       entityType: 'voting_round',
       entityId: req.params.roundId,
       details: req.body,
@@ -186,7 +188,7 @@ export async function updateVotingCandidateController(req, res) {
     const candidate = await updateVotingCandidate(req.params.candidateId, req.body);
     await createAuditLog({
       actorEmail: req.adminUser.email,
-      action: 'VOTING_CANDIDATE_UPDATE',
+      action: req.body?.status === 'active' ? 'VOTING_CANDIDATE_RESTORE' : 'VOTING_CANDIDATE_UPDATE',
       entityType: 'voting_candidate',
       entityId: req.params.candidateId,
       details: req.body,
