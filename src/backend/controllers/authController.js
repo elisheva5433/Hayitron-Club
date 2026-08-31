@@ -1,4 +1,4 @@
-import { completeCardOrder, createCardOrder, getUserTransactions, loginUser, registerUser, topupUser } from '../services/userService.js';
+import { completeCardOrder, createCardOrder, getUserProfile, getUserTransactions, loginUser, registerUser, topupUser } from '../services/userService.js';
 import { sendBusinessJoinLead, sendCardOrderConfirmation, sendContactLead, sendWelcomeEmail } from '../services/emailService.js';
 import { assignUserCard, validateCardId } from '../services/cardService.js';
 
@@ -38,6 +38,22 @@ export async function topupController(req, res) {
     res.json({ success: true, balance: user.balance });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינה' });
+  }
+}
+
+export async function profileController(req, res) {
+  try {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: 'חסר מייל משתמש' });
+    }
+    const user = await getUserProfile(email);
+    if (!user) {
+      return res.status(404).json({ error: 'משתמש לא נמצא' });
+    }
+    res.json({ user });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת פרופיל' });
   }
 }
 

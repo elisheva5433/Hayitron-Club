@@ -8,6 +8,15 @@ function Layout() {
   const { isAdminAuthenticated, logout: logoutAdmin } = useAdminAuth();
   const showBack = pathname !== '/';
 
+  function handleBack() {
+    // Forum threads live under /community, but history back may skip past the forum tab to whatever tab was open before
+    if (pathname.startsWith('/community/forum/')) {
+      navigate('/community', { state: { tab: 'forum' } });
+      return;
+    }
+    navigate(-1);
+  }
+
   function handleAdminLogout() {
     logoutAdmin();
     navigate('/');
@@ -44,7 +53,7 @@ function Layout() {
         {showBack && (
           <div style={{ background: 'var(--paper)', borderBottom: '1px solid var(--line)', padding: '0.5rem 0' }}>
             <div className="container">
-              <button onClick={() => navigate(-1)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--ink-soft)', fontSize: '0.88rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0' }}>
+              <button onClick={handleBack} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--ink-soft)', fontSize: '0.88rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0' }}>
                 <span aria-hidden="true" style={{ fontSize: '1.35rem', lineHeight: 1 }}>→</span> חזרה
               </button>
             </div>

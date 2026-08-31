@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, useEffect } from 'react';
-import { getTransactions, loginUser, registerUser, topupBalance } from '../services/api';
+import { getProfile, getTransactions, loginUser, registerUser, topupBalance } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -69,6 +69,19 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  // Pulls the latest balance/status from the server, e.g. after an admin credit
+  const refreshMember = async () => {
+    if (!member?.email) return;
+    try {
+      const data = await getProfile(member.email);
+      if (data.user) {
+        setMember((current) => (current ? { ...current, ...data.user } : current));
+      }
+    } catch (error) {
+      console.error('Failed to refresh profile:', error);
+    }
+  };
+
   const logout = () => {
     setMember(null);
     setIsAuthenticated(false);
@@ -86,6 +99,7 @@ export function AuthProvider({ children }) {
     register,
     topup,
     logout,
+    refreshMember,
   }), [member, transactions, isAuthenticated, statusMessage]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

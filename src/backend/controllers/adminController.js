@@ -53,7 +53,9 @@ export async function adminSummaryController(req, res) {
 }
 
 export async function adminUsersController(req, res) {
-  res.json({ users: await getAllUsers() });
+  const { limit, offset, search } = req.query;
+  const { rows, total } = await getAllUsers({ limit, offset, search });
+  res.json({ users: rows, total });
 }
 
 export async function adminCardOrdersController(req, res) {
@@ -379,7 +381,9 @@ export async function createCommunityPostController(req, res) {
 }
 
 export async function purchaseGroupsController(req, res) {
-  res.json({ groups: await getPurchaseGroups() });
+  const { limit, offset } = req.query;
+  const { groups, total } = await getPurchaseGroups({ limit, offset });
+  res.json({ groups, total });
 }
 
 export async function createPurchaseGroupController(req, res) {
@@ -447,13 +451,15 @@ export async function deletePurchaseGroupController(req, res) {
 }
 
 export async function auditLogsController(req, res) {
-  const limit = req.query.limit;
-  res.json({ logs: await getAuditLogs(limit) });
+  const { limit, beforeId } = req.query;
+  const { logs, nextCursor } = await getAuditLogs({ limit, beforeId });
+  res.json({ logs, nextCursor });
 }
 
 export async function forumQueueController(req, res) {
-  const status = String(req.query.status || 'pending');
-  res.json({ threads: await getForumAdminQueue({ status }) });
+  const { status = 'pending', limit, offset } = req.query;
+  const { threads, total } = await getForumAdminQueue({ status: String(status), limit, offset });
+  res.json({ threads, total });
 }
 
 export async function forumThreadStatusController(req, res) {
@@ -461,6 +467,10 @@ export async function forumThreadStatusController(req, res) {
     const thread = await updateForumThreadStatus({
       threadId: req.params.threadId,
       status: req.body.status,
+      title: req.body.title,
+      text: req.body.text,
+      categoryId: req.body.categoryId,
+      keywords: req.body.keywords,
       adminEmail: req.adminUser.email,
     });
     await createAuditLog({

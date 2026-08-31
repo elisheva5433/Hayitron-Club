@@ -38,6 +38,10 @@ export async function registerUser({ name, email, password, cardNumber, cardId, 
   });
 }
 
+export async function getProfile(email) {
+  return request(`/api/profile?email=${encodeURIComponent(email)}`, { method: 'GET' });
+}
+
 export async function createCardOrder(payload) {
   return request('/api/card-orders', {
     method: 'POST',
@@ -109,12 +113,20 @@ export async function getAdminSummary() {
   return adminRequest('/api/admin/summary', { method: 'GET' });
 }
 
-export async function getAdminAuditLogs(limit = 50) {
-  return adminRequest(`/api/admin/audit-logs?limit=${encodeURIComponent(limit)}`, { method: 'GET' });
+export async function getAdminAuditLogs({ limit, beforeId } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (beforeId != null) params.set('beforeId', beforeId);
+  return adminRequest(`/api/admin/audit-logs?${params.toString()}`, { method: 'GET' });
 }
 
-export async function getAdminUsers() {
-  return adminRequest('/api/admin/users', { method: 'GET' });
+export async function getAdminUsers({ limit, offset, search } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  if (search) params.set('search', search);
+  const query = params.toString();
+  return adminRequest(`/api/admin/users${query ? `?${query}` : ''}`, { method: 'GET' });
 }
 
 export async function getAdminCardOrders() {
@@ -221,8 +233,12 @@ export async function createBroadcast(payload) {
   });
 }
 
-export async function getPurchaseGroups() {
-  return adminRequest('/api/admin/purchase-groups', { method: 'GET' });
+export async function getPurchaseGroups({ limit, offset } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  const query = params.toString();
+  return adminRequest(`/api/admin/purchase-groups${query ? `?${query}` : ''}`, { method: 'GET' });
 }
 
 export async function createPurchaseGroup(payload) {
@@ -326,8 +342,11 @@ export async function getCommunityContent() {
   return request('/api/community/content', { method: 'GET' });
 }
 
-export async function getAdminForumThreads(status = 'pending') {
-  return adminRequest(`/api/admin/forum/threads?status=${encodeURIComponent(status)}`, { method: 'GET' });
+export async function getAdminForumThreads(status = 'pending', { limit, offset } = {}) {
+  const params = new URLSearchParams({ status });
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  return adminRequest(`/api/admin/forum/threads?${params.toString()}`, { method: 'GET' });
 }
 
 export async function updateAdminForumThread(threadId, payload) {

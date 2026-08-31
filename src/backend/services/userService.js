@@ -78,6 +78,15 @@ async function finalizeExpiredVotingRounds(db) {
   await db.query("UPDATE voting_rounds SET status = 'archived' WHERE status IN ('closed', 'canceled') AND COALESCE(finalizedat, endsat, createdat) < CURRENT_TIMESTAMP - INTERVAL '30 days'");
 }
 
+async function reconcileActiveVotingRounds(db) {
+  const { rows } = await db.query("SELECT id FROM voting_rounds WHERE status = 'active' AND endsat > CURRENT_TIMESTAMP ORDER BY id DESC");
+  const [currentRound, ...extraRounds] = rows;
+  for (const round of extraRounds) {
+    await finalizeVotingRound(db, round.id);
+  }
+  return currentRound?.id || null;
+}
+
 async function nextCardNumber(db) {
   for (let suffix = 1; suffix <= 9999; suffix += 1) {
     const cardNumber = `4291 0000 0000 ${String(suffix).padStart(4, '0')}`;
@@ -87,10 +96,17 @@ async function nextCardNumber(db) {
   throw new Error('לא ניתן להנפיק מספר כרטיס חדש');
 }
 
-export async function getAllUsers() {
+export async function getAllUsers({ limit, offset = 0, search = '' } = {}) {
   const db = await getDatabase();
-  const { rows } = await db.query('SELECT * FROM users ORDER BY id');
-  return rows.map(sanitizeUser);
+  const safeSearch = String(search || '').trim();
+  const whereClause = safeSearch ? 'WHERE name ILIKE ? OR email ILIKE ? OR cardnumber ILIKE ?' : '';
+  const searchParams = safeSearch ? [`%${safeSearch}%`, `%${safeSearch}%`, `%${safeSearch}%`] : [];
+  const totalRow = await one(db, `SELECT COUNT(*) AS total FROM users ${whereClause}`, searchParams);
+  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 200) : null;
+  const limitClause = safeLimit ? 'LIMIT ? OFFSET ?' : '';
+  const params = safeLimit ? [...searchParams, safeLimit, Math.max(Number(offset) || 0, 0)] : searchParams;
+  const { rows } = await db.query(`SELECT * FROM users ${whereClause} ORDER BY id ${limitClause}`, params);
+  return { rows: rows.map(sanitizeUser), total: Number(totalRow.total || 0) };
 }
 
 export async function getCardOrders() {
@@ -128,15 +144,25 @@ export async function createAuditLog({ actorEmail, action, entityType, entityId 
   return one(db, 'INSERT INTO audit_logs (actoremail, action, entitytype, entityid, details) VALUES (?, ?, ?, ?, ?) RETURNING *', [actorEmail, action, entityType, String(entityId || ''), JSON.stringify(details || {})]);
 }
 
-export async function getAuditLogs(limit = 100) {
+export async function getAuditLogs({ limit = 50, beforeId } = {}) {
   const db = await getDatabase();
-  const { rows } = await db.query('SELECT * FROM audit_logs ORDER BY createdat DESC, id DESC LIMIT ?', [Math.min(Math.max(Number(limit) || 50, 1), 300)]);
-  return rows.map((row) => ({ ...row, details: (() => { try { return row.details ? JSON.parse(row.details) : {}; } catch { return {}; } })() }));
+  const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 300);
+  const safeBeforeId = Number(beforeId);
+  const cursorClause = Number.isInteger(safeBeforeId) && safeBeforeId > 0 ? 'WHERE id < ?' : '';
+  const params = cursorClause ? [safeBeforeId, safeLimit] : [safeLimit];
+  const { rows } = await db.query(`SELECT * FROM audit_logs ${cursorClause} ORDER BY id DESC LIMIT ?`, params);
+  const logs = rows.map((row) => ({ ...row, details: (() => { try { return row.details ? JSON.parse(row.details) : {}; } catch { return {}; } })() }));
+  return { logs, nextCursor: logs.length === safeLimit ? logs[logs.length - 1].id : null };
 }
 
 export async function findUserByEmail(email) {
   const db = await getDatabase();
   return mapUser(await one(db, 'SELECT * FROM users WHERE email = ?', [email]));
+}
+
+export async function getUserProfile(email) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  return sanitizeUser(await findUserByEmail(normalizedEmail));
 }
 
 export async function verifyAdminCredentials(email, password) {
@@ -232,11 +258,12 @@ export async function getAdminSummary() {
   const userStats = await one(db, "SELECT COUNT(*) AS totalusers, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS activeusers, SUM(balance) AS totalbalance FROM users");
   const [votes, banners, broadcasts, volume, categories, regions, businesses, posts, groups, surveys, votingState] = await Promise.all([
     db.query(`
-      SELECT vv.optionid, COUNT(*) AS count
+      SELECT vv.optionid, vc.name AS candidatename, COUNT(*) AS count
       FROM voting_votes vv
       JOIN voting_rounds vr ON vr.id = vv.roundid
+      LEFT JOIN voting_candidates vc ON vc.roundid = vv.roundid AND vc.optionid = vv.optionid
       WHERE vr.status = 'active'
-      GROUP BY vv.optionid
+      GROUP BY vv.optionid, vc.name
       ORDER BY COUNT(*) DESC
     `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'), getVotingState(),
   ]);
@@ -320,9 +347,14 @@ function normalizePurchaseGroupRow(row = {}) {
   return converted;
 }
 
-export async function getPurchaseGroups() {
+export async function getPurchaseGroups({ limit, offset = 0 } = {}) {
   const db = await getDatabase();
-  return (await db.query('SELECT * FROM purchase_groups ORDER BY COALESCE(close_date, open_date, created_at, createdat) DESC NULLS LAST')).rows.map(normalizePurchaseGroupRow);
+  const totalRow = await one(db, 'SELECT COUNT(*) AS total FROM purchase_groups');
+  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 100) : null;
+  const limitClause = safeLimit ? 'LIMIT ? OFFSET ?' : '';
+  const params = safeLimit ? [safeLimit, Math.max(Number(offset) || 0, 0)] : [];
+  const { rows } = await db.query(`SELECT * FROM purchase_groups ORDER BY COALESCE(close_date, open_date, created_at, createdat) DESC NULLS LAST ${limitClause}`, params);
+  return { groups: rows.map(normalizePurchaseGroupRow), total: Number(totalRow.total || 0) };
 }
 
 async function syncLegacyPurchaseGroupFields(db, groupId, source) {
@@ -921,7 +953,8 @@ export async function createPurchaseGroupOrder({
 export async function getCurrentVotingRound() {
   const db = await getDatabase();
   await finalizeExpiredVotingRounds(db);
-  let round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+  const currentRoundId = await reconcileActiveVotingRounds(db);
+  let round = currentRoundId ? await one(db, 'SELECT * FROM voting_rounds WHERE id = ?', [currentRoundId]) : null;
   if (!round) {
     round = await one(db, "SELECT * FROM voting_rounds WHERE status = 'closed' ORDER BY id DESC LIMIT 1");
   }
@@ -1006,6 +1039,7 @@ export async function castUserVote({ optionId, userEmail }) {
 export async function getVotingRoundsAdmin({ status = 'work', query = '' } = {}) {
   const db = await getDatabase();
   await finalizeExpiredVotingRounds(db);
+  const currentRoundId = await reconcileActiveVotingRounds(db);
   const safeStatus = String(status || 'work').trim().toLowerCase();
   const safeQuery = String(query || '').trim();
   const where = [];
@@ -1034,6 +1068,7 @@ export async function getVotingRoundsAdmin({ status = 'work', query = '' } = {})
     const totalsByOption = new Map(totals.map((row) => [row.optionId, Number(row.count || 0)]));
     results.push({
       ...round,
+      isCurrentVotingRound: Number(round.id) === Number(currentRoundId),
       candidates: candidates.map((candidate) => ({ ...candidate, voteCount: totalsByOption.get(candidate.optionId) || 0 })),
     });
   }
@@ -1218,22 +1253,27 @@ export async function deleteVotingCandidate(candidateId) {
   return { deleted: true, id: removed.id };
 }
 
-export async function getForumAdminQueue({ status = 'pending' } = {}) {
+export async function getForumAdminQueue({ status = 'pending', limit, offset = 0 } = {}) {
   const db = await getDatabase();
   const safeStatus = String(status || 'pending').trim();
   const statusFilter = safeStatus === 'all' ? '' : 'WHERE t.status = $1';
-  const params = safeStatus === 'all' ? [] : [safeStatus];
+  const baseParams = safeStatus === 'all' ? [] : [safeStatus];
+  const totalRow = await one(db, `SELECT COUNT(*) AS total FROM forum_threads t ${statusFilter}`, baseParams);
+  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 100) : null;
+  const limitClause = safeLimit ? `LIMIT $${baseParams.length + 1} OFFSET $${baseParams.length + 2}` : '';
+  const paginationParams = safeLimit ? [...baseParams, safeLimit, Math.max(Number(offset) || 0, 0)] : baseParams;
   const { rows } = await db.query(`
     SELECT t.id, t.title, t.text, t.keywords, t.status, t.authorid, t.authorname, t.createdat, t.categoryid, c.name AS category
     FROM forum_threads t
     LEFT JOIN forum_categories c ON c.id = t.categoryid
     ${statusFilter}
     ORDER BY t.createdat DESC
-  `, params);
-  return rows.map((row) => ({ ...row, keywords: normalizeKeywords(row.keywords) }));
+    ${limitClause}
+  `, paginationParams);
+  return { threads: rows.map((row) => ({ ...row, keywords: normalizeKeywords(row.keywords) })), total: Number(totalRow.total || 0) };
 }
 
-export async function updateForumThreadStatus({ threadId, status, adminEmail }) {
+export async function updateForumThreadStatus({ threadId, status, title, text, categoryId, keywords, adminEmail }) {
   const db = await getDatabase();
   const safeThreadId = Number(threadId);
   const safeStatus = status ? String(status).trim() : null;
@@ -1253,12 +1293,12 @@ export async function updateForumThreadStatus({ threadId, status, adminEmail }) 
     error.statusCode = 404;
     throw error;
   }
-  const nextTitle = String(arguments[0]?.title ?? current.title).trim();
-  const nextText = String(arguments[0]?.text ?? current.text).trim();
-  const nextCategoryId = Number(arguments[0]?.categoryId ?? current.categoryId);
-  const nextKeywords = Array.isArray(arguments[0]?.keywords)
-    ? arguments[0].keywords.slice(0, 3).map((item) => String(item || '').trim()).filter(Boolean)
-    : normalizeKeywords(arguments[0]?.keywords ?? current.keywords);
+  const nextTitle = String(title ?? current.title).trim();
+  const nextText = String(text ?? current.text).trim();
+  const nextCategoryId = Number(categoryId ?? current.categoryId);
+  const nextKeywords = Array.isArray(keywords)
+    ? keywords.slice(0, 3).map((item) => String(item || '').trim()).filter(Boolean)
+    : normalizeKeywords(keywords ?? current.keywords);
   const nextStatus = safeStatus || current.status;
   const searchVector = `${nextTitle} ${nextText} ${nextKeywords.join(' ')}`.toLowerCase();
   const updated = await one(db, `

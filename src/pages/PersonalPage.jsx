@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 
 function PersonalPage() {
-  const { member, transactions, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout } = useAuth();
+  const { member, transactions, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout, refreshMember } = useAuth();
   const { isAdminAuthenticated, logout: logoutAdmin } = useAdminAuth();
   const [formMode, setFormMode] = useState('login');
   const [amount, setAmount] = useState('');
   const [showTopup, setShowTopup] = useState(false);
+
+  // Pick up balance changes made by an admin (e.g. manual credit) since login,
+  // and again whenever the tab regains focus in case the admin credited while it was open
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    refreshMember();
+    window.addEventListener('focus', refreshMember);
+    return () => window.removeEventListener('focus', refreshMember);
+  }, [isAuthenticated]);
   function showStatusMessage(message) {
     setStatusMessage(message);
   }

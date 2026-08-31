@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useAdminAuth } from '../context/AdminAuthContext';
-import AdminRecordsPanel from '../components/AdminRecordsPanel';
+import VotingManagementPanel from '../components/VotingManagementPanel';
 import {
   createBanner,
   createBroadcast,
@@ -20,14 +20,10 @@ import {
   createAdminCommunityContent,
   deleteAdminCommunityContent,
   createAdminForumBlock,
-  createAdminVotingRound,
-  createAdminVotingCandidate,
   createPurchaseGroup,
   deletePurchaseGroup,
   deleteAdminAnnouncement,
   deleteAdminForumReply,
-  deleteAdminVotingRound,
-  deleteAdminVotingCandidate,
   getAdminAnnouncements,
   getAdminCommunityContent,
   getAdminForumBlocks,
@@ -41,7 +37,6 @@ import {
   getPurchaseGroups,
   getAdminUsers,
   getUserBanHistory,
-  getAdminVotingRounds,
   updateAdminAnnouncement,
   updateAdminCommunityContent,
   updateAdminForumThread,
@@ -50,36 +45,14 @@ import {
   updateAdminUser,
   updateBanner,
   updatePurchaseGroup,
-  updateVotingWindow,
-  updateAdminVotingRound,
-  updateAdminVotingCandidate,
   cancelAdminForumBlock,
 } from '../services/api';
 import * as XLSX from 'xlsx';
 
 const CHART_COLORS = ['#2f6f62', '#c9a050', '#c1483d', '#6c7a9a', '#184f41'];
-
-const VOTING_STATUS_LABELS = {
-  draft: 'טיוטה',
-  active: 'פעיל',
-  closed: 'סגור',
-  canceled: 'מבוטל',
-  archived: 'מבוטל',
-  open: 'פעיל',
-};
-
-function getNextMonthValue() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 2).padStart(2, '0')}`;
-}
-
-function getDefaultVotingEndDate(monthValue = getNextMonthValue()) {
-  const [year, month] = String(monthValue || '').split('-').map(Number);
-  const safeYear = Number.isInteger(year) ? year : new Date().getFullYear();
-  const safeMonthIndex = Number.isInteger(month) ? month - 1 : new Date().getMonth();
-  const endDate = new Date(safeYear, safeMonthIndex, 25);
-  return endDate.toISOString().slice(0, 10);
-}
+const USERS_PAGE_SIZE = 15;
+const AUDIT_LOG_PAGE_SIZE = 20;
+const THREADS_PAGE_SIZE = 10;
 
 function AdminPage() {
   const [users, setUsers] = useState([]);
@@ -112,10 +85,17 @@ function AdminPage() {
   const [groupOrdersLoading, setGroupOrdersLoading] = useState(false);
   const [postFilter, setPostFilter] = useState('all');
   const [userQuery, setUserQuery] = useState('');
+  const [usersTotal, setUsersTotal] = useState(0);
+  const [usersOffset, setUsersOffset] = useState(0);
+  const [usersLoadingMore, setUsersLoadingMore] = useState(false);
   const [auditLogs, setAuditLogs] = useState([]);
-  const [cardOrders, setCardOrders] = useState([]);
+  const [auditLogsCursor, setAuditLogsCursor] = useState(null);
+  const [auditLogsLoadingMore, setAuditLogsLoadingMore] = useState(false);
   const [forumThreadsQueue, setForumThreadsQueue] = useState([]);
   const [forumThreadStatusFilter, setForumThreadStatusFilter] = useState('pending');
+  const [threadsTotal, setThreadsTotal] = useState(0);
+  const [threadsOffset, setThreadsOffset] = useState(0);
+  const [threadsLoadingMore, setThreadsLoadingMore] = useState(false);
   const [forumBlocks, setForumBlocks] = useState([]);
   const [contentItems, setContentItems] = useState([]);
   const [blockForm, setBlockForm] = useState({ userId: '', blockType: 'temporary', endsAt: '', reasonText: '', scope: 'forum' });
@@ -134,43 +114,35 @@ function AdminPage() {
   const [viewingRepliesThreadId, setViewingRepliesThreadId] = useState(null);
   const [threadReplies, setThreadReplies] = useState([]);
   const [threadRepliesLoading, setThreadRepliesLoading] = useState(false);
-  const [votingRounds, setVotingRounds] = useState([]);
-  const [votingRoundTab, setVotingRoundTab] = useState('work');
-  const [votingRoundSearch, setVotingRoundSearch] = useState('');
-  const [showCanceledCandidatesByRound, setShowCanceledCandidatesByRound] = useState({});
-  const [newRoundForm, setNewRoundForm] = useState({ title: 'הצבעת מוצר לחודש הבא', targetMonth: getNextMonthValue(), endsAt: getDefaultVotingEndDate() });
-  const [candidateForms, setCandidateForms] = useState({});
-  const [editingCandidateId, setEditingCandidateId] = useState(null);
-  const [editingCandidateForm, setEditingCandidateForm] = useState({ name: '', imageLink: '', imageBase64: '', currentPrice: '' });
-
   useEffect(() => {
     async function loadAdmin() {
       try {
         setLoading(true);
-        const [summaryData, usersData, auditData, ordersData] = await Promise.all([
+        const [summaryData, usersData, auditData] = await Promise.all([
           getAdminSummary(),
-          getAdminUsers(),
-          getAdminAuditLogs(80),
-          getAdminCardOrders(),
+          getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0 }),
+          getAdminAuditLogs({ limit: AUDIT_LOG_PAGE_SIZE }),
         ]);
         setSummary(summaryData);
         setUsers(usersData.users || []);
+        setUsersTotal(usersData.total || 0);
+        setUsersOffset((usersData.users || []).length);
         setAuditLogs(auditData.logs || []);
-        setCardOrders(ordersData.orders || []);
+        setAuditLogsCursor(auditData.nextCursor ?? null);
         const groupsData = await getPurchaseGroups();
         setGroups(groupsData.groups || []);
         const [threadsQueueData, blocksData, contentData] = await Promise.all([
-          getAdminForumThreads('pending'),
+          getAdminForumThreads('pending', { limit: THREADS_PAGE_SIZE, offset: 0 }),
           getAdminForumBlocks(),
           getAdminCommunityContent(),
         ]);
         setForumThreadsQueue(threadsQueueData.threads || []);
+        setThreadsTotal(threadsQueueData.total || 0);
+        setThreadsOffset((threadsQueueData.threads || []).length);
         setForumBlocks(blocksData.blocks || []);
         setContentItems(contentData.items || []);
         const announcementsData = await getAdminAnnouncements();
         setAnnouncements(announcementsData.announcements || []);
-        const votingRoundsData = await getAdminVotingRounds({ status: 'work' });
-        setVotingRounds(votingRoundsData.rounds || []);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -181,58 +153,111 @@ function AdminPage() {
     loadAdmin();
   }, []);
 
+  // Server-side search: refetch the first page of users whenever the query changes (skip the redundant call on mount)
+  const isFirstUserQueryRun = useRef(true);
+  useEffect(() => {
+    if (isFirstUserQueryRun.current) {
+      isFirstUserQueryRun.current = false;
+      return undefined;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0, search: userQuery });
+        setUsers(data.users || []);
+        setUsersTotal(data.total || 0);
+        setUsersOffset((data.users || []).length);
+      } catch (err) {
+        setError(err.message);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [userQuery]);
+
   useEffect(() => {
     if (!error) return undefined;
     const timer = window.setTimeout(() => setError(''), 7000);
     return () => window.clearTimeout(timer);
   }, [error]);
 
-  useEffect(() => {
-    let mounted = true;
-    getAdminVotingRounds({ status: votingRoundTab, query: votingRoundSearch })
-      .then((data) => {
-        if (mounted) setVotingRounds(data.rounds || []);
-      })
-      .catch((err) => {
-        if (mounted) setError(err.message);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [votingRoundTab, votingRoundSearch]);
-
   async function refreshUsersAndSummary() {
-    const [summaryData, usersData, auditData, ordersData] = await Promise.all([
+    const [summaryData, usersData, auditData] = await Promise.all([
       getAdminSummary(),
-      getAdminUsers(),
-      getAdminAuditLogs(80),
-      getAdminCardOrders(),
+      getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0, search: userQuery }),
+      getAdminAuditLogs({ limit: AUDIT_LOG_PAGE_SIZE }),
     ]);
     setSummary(summaryData);
     setUsers(usersData.users || []);
+    setUsersTotal(usersData.total || 0);
+    setUsersOffset((usersData.users || []).length);
     setAuditLogs(auditData.logs || []);
-    setCardOrders(ordersData.orders || []);
+    setAuditLogsCursor(auditData.nextCursor ?? null);
     const groupsData = await getPurchaseGroups();
     setGroups(groupsData.groups || []);
     const [threadsQueueData, blocksData, contentData] = await Promise.all([
-      getAdminForumThreads(forumThreadStatusFilter),
+      getAdminForumThreads(forumThreadStatusFilter, { limit: THREADS_PAGE_SIZE, offset: 0 }),
       getAdminForumBlocks(),
       getAdminCommunityContent(),
     ]);
     setForumThreadsQueue(threadsQueueData.threads || []);
+    setThreadsTotal(threadsQueueData.total || 0);
+    setThreadsOffset((threadsQueueData.threads || []).length);
     setForumBlocks(blocksData.blocks || []);
     setContentItems(contentData.items || []);
     const announcementsData = await getAdminAnnouncements();
     setAnnouncements(announcementsData.announcements || []);
-    const votingRoundsData = await getAdminVotingRounds({ status: votingRoundTab, query: votingRoundSearch });
-    setVotingRounds(votingRoundsData.rounds || []);
+  }
+
+  async function loadMoreUsers() {
+    if (usersLoadingMore) return;
+    setUsersLoadingMore(true);
+    try {
+      const data = await getAdminUsers({ limit: USERS_PAGE_SIZE, offset: usersOffset, search: userQuery });
+      setUsers((current) => [...current, ...(data.users || [])]);
+      setUsersOffset((current) => current + (data.users || []).length);
+      setUsersTotal(data.total || 0);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUsersLoadingMore(false);
+    }
+  }
+
+  async function loadMoreAuditLogs() {
+    if (auditLogsLoadingMore || !auditLogsCursor) return;
+    setAuditLogsLoadingMore(true);
+    try {
+      const data = await getAdminAuditLogs({ limit: AUDIT_LOG_PAGE_SIZE, beforeId: auditLogsCursor });
+      setAuditLogs((current) => [...current, ...(data.logs || [])]);
+      setAuditLogsCursor(data.nextCursor ?? null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAuditLogsLoadingMore(false);
+    }
+  }
+
+  async function loadMoreThreads() {
+    if (threadsLoadingMore) return;
+    setThreadsLoadingMore(true);
+    try {
+      const data = await getAdminForumThreads(forumThreadStatusFilter, { limit: THREADS_PAGE_SIZE, offset: threadsOffset });
+      setForumThreadsQueue((current) => [...current, ...(data.threads || [])]);
+      setThreadsOffset((current) => current + (data.threads || []).length);
+      setThreadsTotal(data.total || 0);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setThreadsLoadingMore(false);
+    }
   }
 
   async function handleForumStatusFilterChange(nextStatus) {
     setForumThreadStatusFilter(nextStatus);
     try {
-      const queueData = await getAdminForumThreads(nextStatus);
+      const queueData = await getAdminForumThreads(nextStatus, { limit: THREADS_PAGE_SIZE, offset: 0 });
       setForumThreadsQueue(queueData.threads || []);
+      setThreadsTotal(queueData.total || 0);
+      setThreadsOffset((queueData.threads || []).length);
     } catch (err) {
       setError(err.message);
     }
@@ -499,7 +524,17 @@ function AdminPage() {
     }
   }
 
-  function exportToExcel() {
+  async function exportToExcel() {
+    let cardOrders = [];
+    let allUsers = users;
+    try {
+      const [ordersData, usersData] = await Promise.all([getAdminCardOrders(), getAdminUsers()]);
+      cardOrders = ordersData.orders || [];
+      allUsers = usersData.users || [];
+    } catch (err) {
+      setError(err.message);
+      return;
+    }
     const workbook = XLSX.utils.book_new();
     const cardRows = cardOrders.map((order) => ({
       מזהה_הזמנה: order.id,
@@ -527,7 +562,7 @@ function AdminPage() {
     const cardsSheet = XLSX.utils.json_to_sheet(cardRows);
     XLSX.utils.book_append_sheet(workbook, cardsSheet, 'כל הכרטיסים');
 
-    const usersSheet = XLSX.utils.json_to_sheet(users.map((user) => ({
+    const usersSheet = XLSX.utils.json_to_sheet(allUsers.map((user) => ({
       מזהה_משתמש: user.id,
       שם: user.name,
       אימייל: user.email,
@@ -542,144 +577,6 @@ function AdminPage() {
     })));
     XLSX.utils.book_append_sheet(workbook, usersSheet, 'משתמשים');
     XLSX.writeFile(workbook, 'hayitron-admin-cards.xlsx');
-  }
-
-  async function handleVotingToggle() {
-    try {
-      await updateVotingWindow(!summary.votingOpen);
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleCreateVotingRound(event) {
-    event.preventDefault();
-    if (!newRoundForm.title.trim() || !newRoundForm.endsAt) {
-      setError('יש להזין כותרת ותאריך סיום לסבב הצבעה');
-      return;
-    }
-    try {
-      await createAdminVotingRound(newRoundForm);
-      const nextMonth = getNextMonthValue();
-      setNewRoundForm({ title: 'הצבעת מוצר לחודש הבא', targetMonth: nextMonth, endsAt: getDefaultVotingEndDate(nextMonth) });
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleVotingRoundStatus(roundId, status) {
-    try {
-      await updateAdminVotingRound(roundId, { status });
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleVotingRoundDelete(round) {
-    const isDraft = round.status === 'draft';
-    const confirmed = window.confirm(isDraft ? `למחוק את סבב ההצבעה "${round.title}"?` : `לא ניתן למחוק סבב שאינו טיוטה. להעביר את "${round.title}" למצב מבוטל?`);
-    if (!confirmed) {
-      return;
-    }
-    try {
-      await deleteAdminVotingRound(round.id);
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-      window.alert(err.message);
-    }
-  }
-
-  function getCandidateForm(roundId) {
-    return candidateForms[roundId] || { name: '', imageLink: '', imageBase64: '', currentPrice: '' };
-  }
-
-  function updateCandidateForm(roundId, patch) {
-    setCandidateForms((current) => ({ ...current, [roundId]: { ...getCandidateForm(roundId), ...patch } }));
-  }
-
-  function handleCandidateFileChange(roundId, event) {
-    const file = event.target.files?.[0];
-    if (!file) {
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      updateCandidateForm(roundId, { imageBase64: String(reader.result || '') });
-    };
-    reader.readAsDataURL(file);
-  }
-
-  async function handleCandidateSubmit(event, roundId) {
-    event.preventDefault();
-    const form = getCandidateForm(roundId);
-    if (!form.name.trim()) {
-      return;
-    }
-    try {
-      await createAdminVotingCandidate(roundId, form);
-      setCandidateForms((current) => ({ ...current, [roundId]: { name: '', imageLink: '', imageBase64: '', currentPrice: '' } }));
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  function startCandidateEdit(candidate) {
-    setEditingCandidateId(candidate.id);
-    setEditingCandidateForm({
-      name: candidate.name || '',
-      imageLink: candidate.imageLink || '',
-      imageBase64: '',
-      currentPrice: candidate.currentPrice || '',
-    });
-  }
-
-  function handleEditingCandidateFileChange(event) {
-    const file = event.target.files?.[0];
-    if (!file) {
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setEditingCandidateForm((current) => ({ ...current, imageBase64: String(reader.result || '') }));
-    };
-    reader.readAsDataURL(file);
-  }
-
-  async function saveCandidateEdit(candidateId) {
-    try {
-      await updateAdminVotingCandidate(candidateId, editingCandidateForm);
-      setEditingCandidateId(null);
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleCandidateDelete(candidateId) {
-    const confirmed = window.confirm('למחוק את המועמד?');
-    if (!confirmed) {
-      return;
-    }
-    try {
-      await deleteAdminVotingCandidate(candidateId);
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleCandidateRestore(candidateId) {
-    try {
-      await updateAdminVotingCandidate(candidateId, { status: 'active' });
-      await refreshUsersAndSummary();
-    } catch (err) {
-      setError(err.message);
-    }
   }
 
   async function handleUserStatus(userId, nextStatus) {
@@ -982,15 +879,6 @@ function AdminPage() {
 
   const filteredGroups = groups.filter((group) => matchesGroupTab(group, groupTab));
 
-  const VOTING_ROUND_TABS = [
-    { id: 'work', label: 'פעילים וטיוטות', match: (round) => ['active', 'draft'].includes(round.status) },
-    { id: 'active', label: 'פעילים', match: (round) => round.status === 'active' },
-    { id: 'draft', label: 'טיוטות', match: (round) => round.status === 'draft' },
-    { id: 'closed', label: 'סגורים', match: (round) => round.status === 'closed' },
-    { id: 'canceled', label: 'מבוטלים', match: (round) => round.status === 'canceled' },
-    { id: 'archived', label: 'ארכיון', match: (round) => round.status === 'archived' },
-  ];
-
   if (loading) {
     return <section className="section-pad"><div className="container">טוען נתוני ניהול...</div></section>;
   }
@@ -1066,7 +954,7 @@ function AdminPage() {
                 {summary.votes.length ? summary.votes.map((vote) => (
                   <div key={vote.optionId}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                      <span style={{ fontWeight: 600 }}>{vote.optionId}</span>
+                      <span style={{ fontWeight: 600 }}>{vote.candidateName || vote.optionId}</span>
                       <span className="font-num">{vote.count}</span>
                     </div>
                     <div style={{ height: '10px', borderRadius: '999px', background: 'var(--paper-2)', overflow: 'hidden' }}>
@@ -1077,146 +965,7 @@ function AdminPage() {
               </div>
             </div>
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-                <h3 className="font-display" style={{ margin: 0, fontSize: '1.25rem' }}>ניהול הצבעה חודשית</h3>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <span style={{ fontSize: '0.85rem', color: summary.votingOpen ? 'var(--teal)' : 'var(--coral)', fontWeight: 700 }}>
-                    חלון הצבעה: {summary.votingOpen ? 'פתוח' : 'סגור'}
-                  </span>
-                  <button className={summary.votingOpen ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0 }} onClick={handleVotingToggle} type="button">
-                    {summary.votingOpen ? 'סגור הצבעה' : 'פתח הצבעה'}
-                  </button>
-                </div>
-              </div>
-              <form onSubmit={handleCreateVotingRound} style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.8fr 0.8fr auto', gap: '0.65rem', marginBottom: '1.25rem', alignItems: 'start' }}>
-                <input placeholder="כותרת סבב ההצבעה" value={newRoundForm.title} onChange={(event) => setNewRoundForm((current) => ({ ...current, title: event.target.value }))} />
-                <input type="month" value={newRoundForm.targetMonth} onChange={(event) => setNewRoundForm((current) => ({ ...current, targetMonth: event.target.value, endsAt: getDefaultVotingEndDate(event.target.value) }))} aria-label="חודש יעד" />
-                <input type="date" value={newRoundForm.endsAt} onChange={(event) => setNewRoundForm((current) => ({ ...current, endsAt: event.target.value }))} aria-label="תאריך סיום" />
-                <button className="btn-primary" type="submit" style={{ marginTop: 0 }}>צור טיוטה</button>
-              </form>
-
-              <AdminRecordsPanel
-                tabs={VOTING_ROUND_TABS}
-                records={votingRounds}
-                activeTab={votingRoundTab}
-                onTabChange={setVotingRoundTab}
-                searchValue={votingRoundSearch}
-                onSearchChange={setVotingRoundSearch}
-                searchPlaceholder="חיפוש לפי שם סבב או חודש"
-                pageSize={10}
-                getRecordId={(round) => round.id}
-                getRecordSearchText={(round) => `${round.title || ''} ${round.targetMonth || ''} ${(round.candidates || []).map((candidate) => candidate.name).join(' ')}`}
-                renderSummary={(round) => (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
-                    <div>
-                      <div style={{ fontWeight: 700 }}>{round.title}</div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
-                        חודש יעד: {round.targetMonth || 'לא צוין'} · עד {String(round.endsAt || '').slice(0, 10)} · סטטוס: {VOTING_STATUS_LABELS[round.status] || round.status}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
-                        {(round.candidates || []).filter((candidate) => candidate.status !== 'canceled').length} מועמדים פעילים · {(round.candidates || []).reduce((sum, candidate) => sum + Number(candidate.voteCount || 0), 0)} קולות
-                        {round.winningOptionId ? ` · זוכה: ${round.candidates.find((candidate) => candidate.optionId === round.winningOptionId)?.name || round.winningOptionId}` : ''}
-                      </div>
-                    </div>
-                    <span className="tag">לחצו לפתיחה</span>
-                  </div>
-                )}
-                renderDetails={(round) => {
-                  const showCanceled = Boolean(showCanceledCandidatesByRound[round.id]);
-                  const candidatesToShow = showCanceled ? round.candidates : (round.candidates || []).filter((candidate) => candidate.status !== 'canceled');
-                  return (
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                      <div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>
-                          ניתן לשנות בחירה עד סגירת הסבב
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        {round.status !== 'active' && round.status !== 'closed' && round.status !== 'canceled' ? (
-                          <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'active')}>פתח סבב זה</button>
-                        ) : round.status === 'active' ? (
-                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'closed')}>סגור הצבעה</button>
-                        ) : round.status === 'closed' && new Date(round.endsAt) > new Date() ? (
-                          <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleVotingRoundStatus(round.id, 'active')}>פתח מחדש</button>
-                        ) : (
-                          null
-                        )}
-                        {round.status !== 'closed' ? (
-                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleVotingRoundDelete(round)}>{round.status === 'draft' ? 'מחיקה' : 'ביטול'}</button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'grid', gap: '0.6rem', marginBottom: '0.75rem' }}>
-                      {(round.candidates || []).some((candidate) => candidate.status === 'canceled') ? (
-                        <button className="btn-ghost" style={{ justifySelf: 'start', marginTop: 0, fontSize: '0.78rem' }} type="button" onClick={() => setShowCanceledCandidatesByRound((current) => ({ ...current, [round.id]: !current[round.id] }))}>
-                          {showCanceled ? 'הסתר מועמדים שבוטלו' : 'הצג מועמדים שבוטלו'}
-                        </button>
-                      ) : null}
-                      {candidatesToShow.length ? candidatesToShow.map((candidate) => (
-                        <div key={candidate.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'center' }}>
-                          {editingCandidateId === candidate.id ? (
-                            <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
-                              <input value={editingCandidateForm.name} onChange={(event) => setEditingCandidateForm((current) => ({ ...current, name: event.target.value }))} placeholder="שם מוצר" />
-                              <input value={editingCandidateForm.currentPrice} onChange={(event) => setEditingCandidateForm((current) => ({ ...current, currentPrice: event.target.value }))} placeholder="מחיר נוכחי, לדוגמה: ₪890 במקום ₪1,450" />
-                              <div>
-                                <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--ink-soft)', marginBottom: '0.35rem' }}>תמונת מוצר</label>
-                                <input type="file" accept="image/*" onChange={handleEditingCandidateFileChange} />
-                                {(editingCandidateForm.imageBase64 || editingCandidateForm.imageLink) ? (
-                                  <img src={editingCandidateForm.imageBase64 || editingCandidateForm.imageLink} alt="תצוגה מקדימה" style={{ marginTop: '0.5rem', height: '70px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)' }} />
-                                ) : null}
-                              </div>
-                              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveCandidateEdit(candidate.id)}>שמור עריכה</button>
-                                <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingCandidateId(null)}>בטל</button>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                                {candidate.imageLink ? <img src={candidate.imageLink} alt={candidate.name} style={{ width: '46px', height: '46px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)', flexShrink: 0 }} /> : null}
-                                <div>
-                                  <div style={{ fontWeight: 700 }}>{candidate.name}</div>
-                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{candidate.currentPrice || 'ללא מחיר'} · {candidate.voteCount} קולות{candidate.status === 'canceled' ? ' · בוטל' : ''}</div>
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                {round.status === 'draft' ? (
-                                  <button className="btn-primary" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => startCandidateEdit(candidate)}>עריכה</button>
-                                ) : null}
-                                {round.status === 'active' && candidate.status === 'canceled' ? (
-                                  <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleCandidateRestore(candidate.id)}>החזר לפעילות</button>
-                                ) : null}
-                                {round.status !== 'closed' && candidate.status !== 'canceled' ? (
-                                  <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleCandidateDelete(candidate.id)}>{round.status === 'draft' ? 'מחיקה' : 'ביטול מועמד'}</button>
-                                ) : null}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )) : <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>אין עדיין מועמדים בסבב זה.</div>}
-                    </div>
-
-                    {round.status === 'draft' ? <form onSubmit={(event) => handleCandidateSubmit(event, round.id)} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.5rem', alignItems: 'start' }}>
-                      <input placeholder="שם מוצר חדש" value={getCandidateForm(round.id).name} onChange={(event) => updateCandidateForm(round.id, { name: event.target.value })} />
-                      <input placeholder="מחיר נוכחי" value={getCandidateForm(round.id).currentPrice} onChange={(event) => updateCandidateForm(round.id, { currentPrice: event.target.value })} />
-                      <button className="btn-teal" type="submit" style={{ marginTop: 0 }}>הוסף מועמד</button>
-                      <input type="file" accept="image/*" onChange={(event) => handleCandidateFileChange(round.id, event)} style={{ gridColumn: '1 / -1' }} />
-                      {getCandidateForm(round.id).imageBase64 ? (
-                        <img src={getCandidateForm(round.id).imageBase64} alt="תצוגה מקדימה" style={{ height: '60px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)', gridColumn: '1 / -1' }} />
-                      ) : null}
-                    </form> : <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>מועמדים ניתנים לעריכה רק לפני פתיחת הסבב.</div>}
-                    </div>
-                  );
-                }}
-                emptyText="אין סבבי הצבעה בתצוגה הזו."
-              />
-            </div>
-          </div>
+          <VotingManagementPanel votingOpen={summary.votingOpen} onUpdated={refreshUsersAndSummary} />
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
             <div className="card card-body">
@@ -1579,6 +1328,11 @@ function AdminPage() {
                   </div>
                 )) : <div style={{ color: 'var(--ink-soft)' }}>אין אשכולות ממתינים כרגע.</div>}
               </div>
+              {forumThreadsQueue.length < threadsTotal ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={loadMoreThreads} disabled={threadsLoadingMore}>
+                  {threadsLoadingMore ? 'טוען...' : 'טען עוד'}
+                </button>
+              ) : null}
             </div>
 
             <div className="card card-body">
@@ -1730,7 +1484,7 @@ function AdminPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.slice(0, 15).map(u => (
+                  {filteredUsers.map(u => (
                     <Fragment key={u.id}>
                       <tr style={{ borderBottom: '1px solid var(--line)' }}>
                         <td style={{ padding: '0.75rem' }}>{u.name}</td>
@@ -1791,7 +1545,16 @@ function AdminPage() {
                   ))}
                 </tbody>
               </table>
-              {filteredUsers.length > 15 && <p style={{ marginTop: '0.75rem', color: 'var(--ink-soft)', fontSize: '0.9rem' }}>הצגת 15 מתוך {filteredUsers.length} משתמשים</p>}
+              {usersTotal > 0 && (
+                <p style={{ marginTop: '0.75rem', color: 'var(--ink-soft)', fontSize: '0.9rem' }}>
+                  מציג {filteredUsers.length} מתוך {usersTotal} משתמשים
+                  {users.length < usersTotal ? (
+                    <button className="btn-ghost" style={{ marginTop: 0, marginRight: '0.75rem' }} type="button" onClick={loadMoreUsers} disabled={usersLoadingMore}>
+                      {usersLoadingMore ? 'טוען...' : 'טען עוד'}
+                    </button>
+                  ) : null}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1982,6 +1745,11 @@ function AdminPage() {
                 )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נרשמו פעולות ניהול.</div>}
               </div>
             </div>
+            {auditLogsCursor ? (
+              <button className="btn-ghost" style={{ marginTop: '0.75rem' }} type="button" onClick={loadMoreAuditLogs} disabled={auditLogsLoadingMore}>
+                {auditLogsLoadingMore ? 'טוען...' : 'טען עוד'}
+              </button>
+            ) : null}
           </div>
         </div>
       </section>

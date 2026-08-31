@@ -42,6 +42,7 @@ const camelCaseColumns = new Map([
   ['buyername', 'buyerName'], ['buyerphone', 'buyerPhone'], ['buyeremail', 'buyerEmail'],
   ['username', 'userName'], ['useremail', 'userEmail'],
   ['roundid', 'roundId'], ['currentprice', 'currentPrice'],
+  ['candidatename', 'candidateName'],
   ['currentquantity', 'currentQuantity'],
   ['benefittext', 'benefitText'], ['totalusers', 'totalUsers'], ['activeusers', 'activeUsers'],
   ['twofasecret', 'twoFactorSecret'], ['twofaenabled', 'twoFactorEnabled'],
