@@ -34,7 +34,7 @@ export function normalizePartnerKey(name) {
   const words = primaryName.split(/\s+/).filter(Boolean);
   if (words.length === 0) return '';
 
-  const knownBrands = ['בזאר שטראוס', 'אקסוס'];
+  const knownBrands = ['בזאר שטראוס', 'אקסוס', 'רפאלי'];
   const canonicalBrand = knownBrands.find((brand) => primaryName.startsWith(brand));
   if (canonicalBrand) return canonicalBrand;
 
@@ -60,6 +60,27 @@ export function normalizePartnerKey(name) {
   const finalName = words.join(' ').trim();
   if (!finalName) return primaryName;
   return finalName;
+}
+
+export function mergeBenefitsByPartner(benefits) {
+  const deduped = new Map();
+
+  for (const benefit of benefits || []) {
+    const key = normalizePartnerKey(benefit.name) || benefit.id;
+    const existing = deduped.get(key);
+
+    if (!existing) {
+      deduped.set(key, { ...benefit, branches: Array.isArray(benefit.branches) ? [...benefit.branches] : [] });
+      continue;
+    }
+
+    deduped.set(key, {
+      ...existing,
+      branches: [...(existing.branches || []), ...(Array.isArray(benefit.branches) ? benefit.branches : [])],
+    });
+  }
+
+  return Array.from(deduped.values());
 }
 
 export function normalizeSearchValue(value) {

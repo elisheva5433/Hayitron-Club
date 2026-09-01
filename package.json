@@ -12,6 +12,8 @@
     "test:ui": "vitest run",
     "test:ui:watch": "vitest",
     "db:seed": "node scripts/seed-database.mjs",
+    "db:seed:purchase-group-demo": "node scripts/seed-purchase-group-pagination-demo.mjs",
+    "db:seed:admin-pagination-demo": "node scripts/seed-admin-pagination-demo.mjs",
     "logos:localize": "node scripts/localize-logos.mjs",
     "logos:assert-local": "node scripts/assert-local-logos.mjs"
   },

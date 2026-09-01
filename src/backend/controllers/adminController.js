@@ -18,6 +18,7 @@ import {
   getCardOrders,
   getBanners,
   getBroadcastRecipients,
+  getBroadcastsAdmin,
   getCommunityAnnouncementsAdmin,
   getCommunityPosts,
   getPurchaseGroupOrders,
@@ -256,7 +257,7 @@ export async function updateBannerController(req, res) {
 
 export async function adminAnnouncementsController(req, res) {
   try {
-    res.json({ announcements: await getCommunityAnnouncementsAdmin() });
+    res.json(await getCommunityAnnouncementsAdmin({ limit: req.query.limit, offset: req.query.offset }));
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה בטעינת הודעות מנהל' });
   }
@@ -310,6 +311,10 @@ export async function deleteAdminAnnouncementController(req, res) {
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'שגיאה במחיקת הודעה' });
   }
+}
+
+export async function broadcastsController(req, res) {
+  res.json(await getBroadcastsAdmin({ limit: req.query.limit, offset: req.query.offset }));
 }
 
 export function createBroadcastController(req, res) {
@@ -381,8 +386,8 @@ export async function createCommunityPostController(req, res) {
 }
 
 export async function purchaseGroupsController(req, res) {
-  const { limit, offset } = req.query;
-  const { groups, total } = await getPurchaseGroups({ limit, offset });
+  const { status, limit, offset } = req.query;
+  const { groups, total } = await getPurchaseGroups({ status, limit, offset });
   res.json({ groups, total });
 }
 
@@ -512,7 +517,7 @@ export async function forumThreadRepliesController(req, res) {
 }
 
 export async function forumBlocksController(req, res) {
-  res.json({ blocks: await getForumBlocks() });
+  res.json(await getForumBlocks({ limit: req.query.limit, offset: req.query.offset }));
 }
 
 export async function userBanHistoryController(req, res) {
@@ -573,7 +578,7 @@ export async function updateForumBlockController(req, res) {
 }
 
 export async function communityContentAdminController(req, res) {
-  res.json({ items: await getCommunityContentAdmin() });
+  res.json(await getCommunityContentAdmin({ limit: req.query.limit, offset: req.query.offset }));
 }
 
 export async function createCommunityContentItemController(req, res) {

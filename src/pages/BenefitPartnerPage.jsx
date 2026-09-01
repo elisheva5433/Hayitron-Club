@@ -89,9 +89,9 @@ function BenefitPartnerPage() {
     return businesses.filter((biz) => normalizePartnerKey(biz.name) === partnerKey);
   }, [businesses, partnerKey]);
 
-  const website = String(selected.website || '').trim();
-  const phones = Array.isArray(selected.phones) ? selected.phones.filter(Boolean) : [];
-  const officialBranches = Array.isArray(selected.branches) ? selected.branches : [];
+  const website = String(selected?.website || '').trim();
+  const phones = Array.isArray(selected?.phones) ? selected.phones.filter(Boolean) : [];
+  const officialBranches = Array.isArray(selected?.branches) ? selected.branches : [];
   const branchSource = officialBranches.length > 0 ? officialBranches : relatedBranches;
   const branches = useMemo(() => toDistinctBranches(branchSource), [branchSource]);
 

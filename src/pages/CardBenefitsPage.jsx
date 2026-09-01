@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getCardBenefits } from '../services/api.js';
+import { mergeBenefitsByPartner } from '../utils/benefitsCatalog.js';
 
 export default function CardBenefitsPage() {
   const { cardId } = useParams();
@@ -23,6 +24,8 @@ export default function CardBenefitsPage() {
 
     return () => { active = false; };
   }, [cardId]);
+
+  const displayedBenefits = useMemo(() => mergeBenefitsByPartner(benefits), [benefits]);
 
   if (error) {
     return (
@@ -48,9 +51,9 @@ export default function CardBenefitsPage() {
 
       <section className="section-pad">
         <div className="container">
-          {card ? <p style={{ margin: '0 0 1rem', color: 'var(--ink-soft)' }}>{benefits.length} הטבות זמינות במסלול זה</p> : null}
+          {card ? <p style={{ margin: '0 0 1rem', color: 'var(--ink-soft)' }}>{displayedBenefits.length} הטבות זמינות במסלול זה</p> : null}
           <div className="grid-3">
-            {benefits.map((benefit) => (
+            {displayedBenefits.map((benefit) => (
               <Link key={benefit.id} to={`/benefits/${benefit.id}`} className="partner-card" aria-label={`מעבר לעסק ${benefit.name}`}>
                 <div className="partner-card-logo-shell">
                   {benefit.logo ? <img src={benefit.logo} alt={benefit.name} className="partner-card-logo" /> : <div className="partner-card-fallback">{benefit.name.slice(0, 2)}</div>}
@@ -62,7 +65,7 @@ export default function CardBenefitsPage() {
               </Link>
             ))}
           </div>
-          {card && benefits.length === 0 ? <div className="empty-state">הטבות למסלול זה יפורסמו בקרוב.</div> : null}
+          {card && displayedBenefits.length === 0 ? <div className="empty-state">הטבות למסלול זה יפורסמו בקרוב.</div> : null}
           <Link to="/cards" className="btn-ghost">חזרה לכל הכרטיסים</Link>
         </div>
       </section>

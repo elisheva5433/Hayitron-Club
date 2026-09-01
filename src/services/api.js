@@ -204,8 +204,12 @@ export async function updateBanner(bannerId, payload) {
   });
 }
 
-export async function getAdminAnnouncements() {
-  return adminRequest('/api/admin/announcements', { method: 'GET' });
+export async function getAdminAnnouncements({ limit, offset } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  const query = params.toString();
+  return adminRequest(`/api/admin/announcements${query ? `?${query}` : ''}`, { method: 'GET' });
 }
 
 export async function createAdminAnnouncement(payload) {
@@ -233,8 +237,17 @@ export async function createBroadcast(payload) {
   });
 }
 
-export async function getPurchaseGroups({ limit, offset } = {}) {
+export async function getAdminBroadcasts({ limit, offset } = {}) {
   const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  const query = params.toString();
+  return adminRequest(`/api/admin/broadcasts${query ? `?${query}` : ''}`, { method: 'GET' });
+}
+
+export async function getPurchaseGroups({ status, limit, offset } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
   if (limit != null) params.set('limit', limit);
   if (offset != null) params.set('offset', offset);
   const query = params.toString();
@@ -364,8 +377,12 @@ export async function getAdminForumThreadReplies(threadId) {
   return adminRequest(`/api/admin/forum/threads/${encodeURIComponent(threadId)}/replies`, { method: 'GET' });
 }
 
-export async function getAdminForumBlocks() {
-  return adminRequest('/api/admin/forum/blocks', { method: 'GET' });
+export async function getAdminForumBlocks({ limit, offset } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  const query = params.toString();
+  return adminRequest(`/api/admin/forum/blocks${query ? `?${query}` : ''}`, { method: 'GET' });
 }
 
 export async function createAdminForumBlock(payload) {
@@ -393,8 +410,12 @@ export async function getUserBanHistory(userId) {
   return adminRequest(`/api/admin/users/${encodeURIComponent(userId)}/blocks`, { method: 'GET' });
 }
 
-export async function getAdminCommunityContent() {
-  return adminRequest('/api/admin/community-content', { method: 'GET' });
+export async function getAdminCommunityContent({ limit, offset } = {}) {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', limit);
+  if (offset != null) params.set('offset', offset);
+  const query = params.toString();
+  return adminRequest(`/api/admin/community-content${query ? `?${query}` : ''}`, { method: 'GET' });
 }
 
 export async function createAdminCommunityContent(payload) {

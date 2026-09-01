@@ -57,8 +57,10 @@ export default function CommunityPage() {
   const [products, setProducts] = useState([]);
   const [checkoutLoadingId, setCheckoutLoadingId] = useState(null);
   const [checkoutMessage, setCheckoutMessage] = useState('');
+  const [checkoutMessageType, setCheckoutMessageType] = useState('error');
   const [checkoutProduct, setCheckoutProduct] = useState(null);
   const checkoutSectionRef = useRef(null);
+  const checkoutMessageRef = useRef(null);
   const [scrollToCheckoutSection, setScrollToCheckoutSection] = useState(false);
   const [checkoutForm, setCheckoutForm] = useState({
     buyerName: '',
@@ -223,6 +225,12 @@ export default function CommunityPage() {
     setScrollToCheckoutSection(false);
   }, [scrollToCheckoutSection]);
 
+  useEffect(() => {
+    if (!checkoutMessage) return;
+    checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    checkoutMessageRef.current?.focus({ preventScroll: true });
+  }, [checkoutMessage]);
+
   function updateCheckoutForm(key, value) {
     setCheckoutForm((current) => ({ ...current, [key]: value }));
   }
@@ -249,11 +257,13 @@ export default function CommunityPage() {
           cvv: checkoutForm.cvv,
         },
       });
+      setCheckoutMessageType('success');
       setCheckoutMessage('הרכישה בוצעה בהצלחה ונשלח אישור למייל.');
       setCheckoutProduct(null);
       const refreshed = await getCommunityPurchaseProducts();
       setProducts(refreshed.products || []);
     } catch (error) {
+      setCheckoutMessageType('error');
       setCheckoutMessage(error.message || 'הרכישה נכשלה');
     } finally {
       setCheckoutLoadingId(null);
@@ -314,7 +324,18 @@ export default function CommunityPage() {
               <h3 className="font-display" style={{ marginTop: 0 }}>קבוצות רכישה פתוחות</h3>
               <p style={{ color: 'var(--ink-soft)' }}>גלריית מוצרים פעילים. הרכישה זמינה לחברים מזוהים בלבד.</p>
               <div ref={checkoutSectionRef} style={{ scrollMarginTop: '110px' }}>
-                {checkoutMessage ? <div className="tile" style={{ marginBottom: '1rem', color: 'var(--coral)', fontWeight: 700 }}>{checkoutMessage}</div> : null}
+                {checkoutMessage ? (
+                  <div
+                    ref={checkoutMessageRef}
+                    className="tile"
+                    role={checkoutMessageType === 'error' ? 'alert' : 'status'}
+                    aria-live="assertive"
+                    tabIndex={-1}
+                    style={{ marginBottom: '1rem', color: checkoutMessageType === 'error' ? 'var(--coral)' : 'var(--teal)', fontWeight: 700 }}
+                  >
+                    {checkoutMessage}
+                  </div>
+                ) : null}
                 {checkoutProduct ? (
                 <div className="tile" style={{ marginBottom: '1rem' }}>
                   <h4 style={{ marginTop: 0, marginBottom: '0.6rem' }}>סיום רכישה: {checkoutProduct.name}</h4>

@@ -1,28 +1,57 @@
-import { createContext, useContext, useMemo, useState, useEffect } from 'react';
+import { createContext, useContext, useMemo, useState, useEffect, useRef } from 'react';
 import { getProfile, getTransactions, loginUser, registerUser, topupBalance } from '../services/api';
 
 const AuthContext = createContext(null);
+const INACTIVITY_TIMEOUT_MS = 20 * 60 * 1000;
 
 export function AuthProvider({ children }) {
   const [member, setMember] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isInitializing, setIsInitializing] = useState(true);
   const [statusMessage, setStatusMessage] = useState('');
   const [transactions, setTransactions] = useState([]);
+  const inactivityTimerRef = useRef(null);
 
-  // Load saved user from localStorage on mount
   useEffect(() => {
-    const savedUser = localStorage.getItem('auth_user');
-    if (savedUser) {
+    let active = true;
+    const savedUser = sessionStorage.getItem('auth_user');
+    localStorage.removeItem('auth_user');
+
+    async function restoreSession() {
+      if (!savedUser) {
+        if (active) setIsInitializing(false);
+        return;
+      }
+
       try {
-        const user = JSON.parse(savedUser);
-        setMember(user);
-        setIsAuthenticated(true);
-      } catch (err) {
-        console.error('Failed to load saved user:', err);
-        localStorage.removeItem('auth_user');
+        const savedMember = JSON.parse(savedUser);
+        if (!savedMember?.email) throw new Error('Invalid saved member');
+
+        const data = await getProfile(savedMember.email);
+        if (!data.user || data.user.status !== 'active') throw new Error('Member is unavailable');
+
+        if (active) {
+          setMember(data.user);
+          setIsAuthenticated(true);
+        }
+      } catch {
+        sessionStorage.removeItem('auth_user');
+      } finally {
+        if (active) setIsInitializing(false);
       }
     }
+
+    restoreSession();
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (member && isAuthenticated) {
+      sessionStorage.setItem('auth_user', JSON.stringify(member));
+    } else if (!isInitializing) {
+      sessionStorage.removeItem('auth_user');
+    }
+  }, [member, isAuthenticated, isInitializing]);
 
   useEffect(() => {
     if (!member?.email) return;
@@ -32,14 +61,37 @@ export function AuthProvider({ children }) {
       .catch((error) => console.error('Failed to load transactions:', error));
   }, [member?.email]);
 
-  // Save user to localStorage whenever it changes
   useEffect(() => {
-    if (member && isAuthenticated) {
-      localStorage.setItem('auth_user', JSON.stringify(member));
-    } else {
-      localStorage.removeItem('auth_user');
-    }
-  }, [member, isAuthenticated]);
+    if (!isAuthenticated) return undefined;
+
+    const clearInactivityTimer = () => {
+      if (inactivityTimerRef.current) {
+        window.clearTimeout(inactivityTimerRef.current);
+      }
+    };
+
+    const logoutForInactivity = () => {
+      sessionStorage.removeItem('auth_user');
+      setMember(null);
+      setIsAuthenticated(false);
+      setTransactions([]);
+      setStatusMessage('נותקת אוטומטית לאחר 20 דקות ללא פעילות. יש להתחבר מחדש.');
+    };
+
+    const resetInactivityTimer = () => {
+      clearInactivityTimer();
+      inactivityTimerRef.current = window.setTimeout(logoutForInactivity, INACTIVITY_TIMEOUT_MS);
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, resetInactivityTimer, { passive: true }));
+    resetInactivityTimer();
+
+    return () => {
+      clearInactivityTimer();
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetInactivityTimer));
+    };
+  }, [isAuthenticated]);
 
   const login = async (cardNumber) => {
     const data = await loginUser(cardNumber);
@@ -83,6 +135,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    sessionStorage.removeItem('auth_user');
     setMember(null);
     setIsAuthenticated(false);
     setTransactions([]);
@@ -93,6 +146,7 @@ export function AuthProvider({ children }) {
     member,
     transactions,
     isAuthenticated,
+    isInitializing,
     statusMessage,
     setStatusMessage,
     login,
@@ -100,7 +154,7 @@ export function AuthProvider({ children }) {
     topup,
     logout,
     refreshMember,
-  }), [member, transactions, isAuthenticated, statusMessage]);
+  }), [member, transactions, isAuthenticated, isInitializing, statusMessage]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

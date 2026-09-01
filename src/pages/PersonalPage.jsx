@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 
 function PersonalPage() {
-  const { member, transactions, isAuthenticated, statusMessage, setStatusMessage, login, register, topup, logout, refreshMember } = useAuth();
+  const { member, transactions, isAuthenticated, isInitializing, statusMessage, setStatusMessage, login, register, topup, logout, refreshMember } = useAuth();
   const { isAdminAuthenticated, logout: logoutAdmin } = useAdminAuth();
   const [formMode, setFormMode] = useState('login');
   const [amount, setAmount] = useState('');
@@ -69,7 +69,11 @@ function PersonalPage() {
 
       <section className="section-pad" style={{ paddingTop: '2.5rem' }}>
         <div className="container">
-          {!isAuthenticated ? (
+          {isInitializing ? (
+            <div style={{ maxWidth: '440px', margin: '0 auto' }}>
+              <div className="card card-body" style={{ textAlign: 'center' }}>בודקים את ההתחברות...</div>
+            </div>
+          ) : !isAuthenticated ? (
             <div style={{ maxWidth: '440px', margin: '0 auto' }}>
               <div className="card card-body">
                 <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1.25rem', fontSize: '1.2rem' }}>התחברות לאזור האישי</h3>

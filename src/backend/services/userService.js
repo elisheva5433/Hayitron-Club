@@ -20,6 +20,18 @@ async function one(db, sql, values = []) {
   return (await db.query(sql, values)).rows[0];
 }
 
+// Generic offset-based pagination shared by every admin list (users, purchase groups,
+// forum queue, ...). `where`/`select`/`orderBy` are raw SQL fragments; `from` may include JOINs.
+async function paginate(db, { select = '*', from, where = '', params = [], orderBy = 'id', limit, offset = 0, maxLimit = 200 }) {
+  const whereClause = where ? `WHERE ${where}` : '';
+  const totalRow = await one(db, `SELECT COUNT(*) AS total FROM ${from} ${whereClause}`, params);
+  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), maxLimit) : null;
+  const limitClause = safeLimit ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = safeLimit ? [...params, safeLimit, Math.max(Number(offset) || 0, 0)] : params;
+  const { rows } = await db.query(`SELECT ${select} FROM ${from} ${whereClause} ORDER BY ${orderBy} ${limitClause}`, queryParams);
+  return { rows, total: Number(totalRow.total || 0) };
+}
+
 function saveBase64Image(imageBase64, prefix) {
   const matches = String(imageBase64 || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
   if (!matches) return null;
@@ -99,14 +111,10 @@ async function nextCardNumber(db) {
 export async function getAllUsers({ limit, offset = 0, search = '' } = {}) {
   const db = await getDatabase();
   const safeSearch = String(search || '').trim();
-  const whereClause = safeSearch ? 'WHERE name ILIKE ? OR email ILIKE ? OR cardnumber ILIKE ?' : '';
-  const searchParams = safeSearch ? [`%${safeSearch}%`, `%${safeSearch}%`, `%${safeSearch}%`] : [];
-  const totalRow = await one(db, `SELECT COUNT(*) AS total FROM users ${whereClause}`, searchParams);
-  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 200) : null;
-  const limitClause = safeLimit ? 'LIMIT ? OFFSET ?' : '';
-  const params = safeLimit ? [...searchParams, safeLimit, Math.max(Number(offset) || 0, 0)] : searchParams;
-  const { rows } = await db.query(`SELECT * FROM users ${whereClause} ORDER BY id ${limitClause}`, params);
-  return { rows: rows.map(sanitizeUser), total: Number(totalRow.total || 0) };
+  const where = safeSearch ? 'name ILIKE ? OR email ILIKE ? OR cardnumber ILIKE ?' : '';
+  const params = safeSearch ? [`%${safeSearch}%`, `%${safeSearch}%`, `%${safeSearch}%`] : [];
+  const { rows, total } = await paginate(db, { from: 'users', where, params, orderBy: 'id', limit, offset, maxLimit: 200 });
+  return { rows: rows.map(sanitizeUser), total };
 }
 
 export async function getCardOrders() {
@@ -256,7 +264,7 @@ export async function creditUser(userId, amount) {
 export async function getAdminSummary() {
   const db = await getDatabase();
   const userStats = await one(db, "SELECT COUNT(*) AS totalusers, SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS activeusers, SUM(balance) AS totalbalance FROM users");
-  const [votes, banners, broadcasts, volume, categories, regions, businesses, posts, groups, surveys, votingState] = await Promise.all([
+  const [votes, banners, volume, categories, regions, businesses, posts, groups, surveys, votingState] = await Promise.all([
     db.query(`
       SELECT vv.optionid, vc.name AS candidatename, COUNT(*) AS count
       FROM voting_votes vv
@@ -265,10 +273,16 @@ export async function getAdminSummary() {
       WHERE vr.status = 'active'
       GROUP BY vv.optionid, vc.name
       ORDER BY COUNT(*) DESC
-    `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT * FROM broadcast_messages ORDER BY createdat DESC LIMIT 5'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'), getVotingState(),
+    `), db.query('SELECT * FROM banners ORDER BY id DESC'), db.query('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions'), db.query('SELECT category AS label, SUM(amount) AS total FROM transactions GROUP BY category ORDER BY total DESC'), db.query('SELECT region AS label, SUM(amount) AS total FROM transactions GROUP BY region ORDER BY total DESC'), db.query('SELECT businessname AS label, SUM(amount) AS total FROM transactions GROUP BY businessname ORDER BY total DESC LIMIT 5'), db.query('SELECT * FROM community_posts ORDER BY createdat DESC LIMIT 20'), db.query('SELECT * FROM purchase_groups ORDER BY createdat DESC'), db.query('SELECT s.id, s.title, s.status, a.label, a.count FROM surveys s LEFT JOIN survey_answers a ON a.surveyid = s.id ORDER BY s.id DESC, a.count DESC'), getVotingState(),
   ]);
   const groupedSurveys = Object.values(surveys.rows.reduce((all, row) => { if (!all[row.id]) all[row.id] = { id: row.id, title: row.title, status: row.status, answers: [] }; if (row.label) all[row.id].answers.push({ label: row.label, count: row.count }); return all; }, {}));
-  return { kpis: { totalUsers: Number(userStats.totalUsers || 0), activeUsers: Number(userStats.activeUsers || 0), issuedCards: Number(userStats.totalUsers || 0), activeCards: Number(userStats.activeUsers || 0), totalVolume: Number(volume.rows[0].total || 0), totalBalance: Number(userStats.totalbalance || 0) }, votes: votes.rows, votingOpen: Boolean(votingState.votingOpen), banners: banners.rows, broadcasts: broadcasts.rows, charts: { categories: categories.rows, regions: regions.rows, businesses: businesses.rows }, posts: posts.rows, purchaseGroups: groups.rows, surveys: groupedSurveys };
+  return { kpis: { totalUsers: Number(userStats.totalUsers || 0), activeUsers: Number(userStats.activeUsers || 0), issuedCards: Number(userStats.totalUsers || 0), activeCards: Number(userStats.activeUsers || 0), totalVolume: Number(volume.rows[0].total || 0), totalBalance: Number(userStats.totalbalance || 0) }, votes: votes.rows, votingOpen: Boolean(votingState.votingOpen), banners: banners.rows, charts: { categories: categories.rows, regions: regions.rows, businesses: businesses.rows }, posts: posts.rows, purchaseGroups: groups.rows, surveys: groupedSurveys };
+}
+
+export async function getBroadcastsAdmin({ limit, offset = 0 } = {}) {
+  const db = await getDatabase();
+  const { rows, total } = await paginate(db, { from: 'broadcast_messages', orderBy: 'createdat DESC', limit, offset, maxLimit: 100 });
+  return { broadcasts: rows, total };
 }
 
 async function ensureOpenVotingRound(db) {
@@ -347,14 +361,25 @@ function normalizePurchaseGroupRow(row = {}) {
   return converted;
 }
 
-export async function getPurchaseGroups({ limit, offset = 0 } = {}) {
+export async function getPurchaseGroups({ status = 'all', limit, offset = 0 } = {}) {
   const db = await getDatabase();
-  const totalRow = await one(db, 'SELECT COUNT(*) AS total FROM purchase_groups');
-  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 100) : null;
-  const limitClause = safeLimit ? 'LIMIT ? OFFSET ?' : '';
-  const params = safeLimit ? [safeLimit, Math.max(Number(offset) || 0, 0)] : [];
-  const { rows } = await db.query(`SELECT * FROM purchase_groups ORDER BY COALESCE(close_date, open_date, created_at, createdat) DESC NULLS LAST ${limitClause}`, params);
-  return { groups: rows.map(normalizePurchaseGroupRow), total: Number(totalRow.total || 0) };
+  const safeStatus = String(status || 'all').trim();
+  const where = safeStatus === 'closed'
+    ? "status IN ('closed', 'sold_out')"
+    : ['active', 'draft', 'archived'].includes(safeStatus)
+      ? 'status = ?'
+      : '';
+  const params = where && safeStatus !== 'closed' ? [safeStatus] : [];
+  const { rows, total } = await paginate(db, {
+    from: 'purchase_groups',
+    where,
+    params,
+    orderBy: 'COALESCE(close_date, open_date, created_at, createdat) DESC NULLS LAST',
+    limit,
+    offset,
+    maxLimit: 100,
+  });
+  return { groups: rows.map(normalizePurchaseGroupRow), total };
 }
 
 async function syncLegacyPurchaseGroupFields(db, groupId, source) {
@@ -592,10 +617,10 @@ function normalizeAnnouncementRow(row = {}) {
   };
 }
 
-export async function getCommunityAnnouncementsAdmin() {
+export async function getCommunityAnnouncementsAdmin({ limit, offset = 0 } = {}) {
   const db = await getDatabase();
-  const { rows } = await db.query('SELECT * FROM community_announcements ORDER BY orderno ASC, id DESC');
-  return rows.map(normalizeAnnouncementRow);
+  const { rows, total } = await paginate(db, { from: 'community_announcements', orderBy: 'orderno ASC, id DESC', limit, offset, maxLimit: 100 });
+  return { announcements: rows.map(normalizeAnnouncementRow), total };
 }
 
 export async function createCommunityAnnouncement({ bannerText, orderNo = 0, isActive = true }) {
@@ -1256,21 +1281,19 @@ export async function deleteVotingCandidate(candidateId) {
 export async function getForumAdminQueue({ status = 'pending', limit, offset = 0 } = {}) {
   const db = await getDatabase();
   const safeStatus = String(status || 'pending').trim();
-  const statusFilter = safeStatus === 'all' ? '' : 'WHERE t.status = $1';
-  const baseParams = safeStatus === 'all' ? [] : [safeStatus];
-  const totalRow = await one(db, `SELECT COUNT(*) AS total FROM forum_threads t ${statusFilter}`, baseParams);
-  const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 100) : null;
-  const limitClause = safeLimit ? `LIMIT $${baseParams.length + 1} OFFSET $${baseParams.length + 2}` : '';
-  const paginationParams = safeLimit ? [...baseParams, safeLimit, Math.max(Number(offset) || 0, 0)] : baseParams;
-  const { rows } = await db.query(`
-    SELECT t.id, t.title, t.text, t.keywords, t.status, t.authorid, t.authorname, t.createdat, t.categoryid, c.name AS category
-    FROM forum_threads t
-    LEFT JOIN forum_categories c ON c.id = t.categoryid
-    ${statusFilter}
-    ORDER BY t.createdat DESC
-    ${limitClause}
-  `, paginationParams);
-  return { threads: rows.map((row) => ({ ...row, keywords: normalizeKeywords(row.keywords) })), total: Number(totalRow.total || 0) };
+  const where = safeStatus === 'all' ? '' : 't.status = ?';
+  const params = safeStatus === 'all' ? [] : [safeStatus];
+  const { rows, total } = await paginate(db, {
+    select: 't.id, t.title, t.text, t.keywords, t.status, t.authorid, t.authorname, t.createdat, t.categoryid, c.name AS category',
+    from: 'forum_threads t LEFT JOIN forum_categories c ON c.id = t.categoryid',
+    where,
+    params,
+    orderBy: 't.createdat DESC',
+    limit,
+    offset,
+    maxLimit: 100,
+  });
+  return { threads: rows.map((row) => ({ ...row, keywords: normalizeKeywords(row.keywords) })), total };
 }
 
 export async function updateForumThreadStatus({ threadId, status, title, text, categoryId, keywords, adminEmail }) {
@@ -1436,15 +1459,17 @@ export async function updateForumBlock(blockId, payload = {}) {
   return updated;
 }
 
-export async function getForumBlocks() {
+export async function getForumBlocks({ limit, offset = 0 } = {}) {
   const db = await getDatabase();
-  const { rows } = await db.query(`
-    SELECT b.*, u.name AS username, u.email AS useremail
-    FROM forum_blocks b
-    JOIN users u ON u.id = b.userid
-    ORDER BY b.createdat DESC
-  `);
-  return rows;
+  const { rows, total } = await paginate(db, {
+    select: 'b.*, u.name AS username, u.email AS useremail',
+    from: 'forum_blocks b JOIN users u ON u.id = b.userid',
+    orderBy: 'b.createdat DESC',
+    limit,
+    offset,
+    maxLimit: 100,
+  });
+  return { blocks: rows, total };
 }
 
 export async function getForumBlocksByUserId(userId) {
@@ -1459,9 +1484,10 @@ export async function getForumBlocksByUserId(userId) {
   return rows;
 }
 
-export async function getCommunityContentAdmin() {
+export async function getCommunityContentAdmin({ limit, offset = 0 } = {}) {
   const db = await getDatabase();
-  return (await db.query('SELECT * FROM community_content_items ORDER BY orderno ASC, id DESC')).rows;
+  const { rows, total } = await paginate(db, { from: 'community_content_items', orderBy: 'orderno ASC, id DESC', limit, offset, maxLimit: 100 });
+  return { items: rows, total };
 }
 
 export async function createCommunityContentItem({ itemType, title, text, imageLink = '', imageBase64 = '', orderNo = 0, isActive = true }) {

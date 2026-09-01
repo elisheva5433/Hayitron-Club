@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import VotingManagementPanel from '../components/VotingManagementPanel';
+import { usePaginatedList } from '../hooks/usePaginatedList';
 import {
   createBanner,
   createBroadcast,
@@ -25,6 +26,7 @@ import {
   deleteAdminAnnouncement,
   deleteAdminForumReply,
   getAdminAnnouncements,
+  getAdminBroadcasts,
   getAdminCommunityContent,
   getAdminForumBlocks,
   getAdminForumThreads,
@@ -53,29 +55,61 @@ const CHART_COLORS = ['#2f6f62', '#c9a050', '#c1483d', '#6c7a9a', '#184f41'];
 const USERS_PAGE_SIZE = 15;
 const AUDIT_LOG_PAGE_SIZE = 20;
 const THREADS_PAGE_SIZE = 10;
+const GROUPS_PAGE_SIZE = 10;
+const ANNOUNCEMENTS_PAGE_SIZE = 10;
+const CONTENT_PAGE_SIZE = 10;
+const BLOCKS_PAGE_SIZE = 10;
+const BROADCASTS_PAGE_SIZE = 10;
+
+// Stable fetch adapters for usePaginatedList: each maps its admin API call's response
+// shape to the hook's generic { items, total } contract.
+function fetchUsersPage({ filters, limit, offset }) {
+  return getAdminUsers({ limit, offset, search: filters.search }).then((data) => ({ items: data.users, total: data.total }));
+}
+function fetchGroupsPage({ filters, limit, offset }) {
+  return getPurchaseGroups({ status: filters.status, limit, offset }).then((data) => ({ items: data.groups, total: data.total }));
+}
+function fetchThreadsQueuePage({ filters, limit, offset }) {
+  return getAdminForumThreads(filters.status, { limit, offset }).then((data) => ({ items: data.threads, total: data.total }));
+}
+function fetchAnnouncementsPage({ limit, offset }) {
+  return getAdminAnnouncements({ limit, offset }).then((data) => ({ items: data.announcements, total: data.total }));
+}
+function fetchContentPage({ limit, offset }) {
+  return getAdminCommunityContent({ limit, offset }).then((data) => ({ items: data.items, total: data.total }));
+}
+function fetchBlocksPage({ limit, offset }) {
+  return getAdminForumBlocks({ limit, offset }).then((data) => ({ items: data.blocks, total: data.total }));
+}
+function fetchBroadcastsPage({ limit, offset }) {
+  return getAdminBroadcasts({ limit, offset }).then((data) => ({ items: data.broadcasts, total: data.total }));
+}
 
 function AdminPage() {
-  const [users, setUsers] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const { adminUser, logout: logoutAdmin } = useAdminAuth();
+  const usersList = usePaginatedList({ fetchPage: fetchUsersPage, pageSize: USERS_PAGE_SIZE, initialFilters: { search: '' }, onError: setError });
+  const groupsList = usePaginatedList({ fetchPage: fetchGroupsPage, pageSize: GROUPS_PAGE_SIZE, initialFilters: { status: 'active' }, onError: setError });
+  const threadsQueueList = usePaginatedList({ fetchPage: fetchThreadsQueuePage, pageSize: THREADS_PAGE_SIZE, initialFilters: { status: 'pending' }, onError: setError });
+  const announcementsList = usePaginatedList({ fetchPage: fetchAnnouncementsPage, pageSize: ANNOUNCEMENTS_PAGE_SIZE, onError: setError });
+  const contentList = usePaginatedList({ fetchPage: fetchContentPage, pageSize: CONTENT_PAGE_SIZE, onError: setError });
+  const blocksList = usePaginatedList({ fetchPage: fetchBlocksPage, pageSize: BLOCKS_PAGE_SIZE, onError: setError });
+  const broadcastsList = usePaginatedList({ fetchPage: fetchBroadcastsPage, pageSize: BROADCASTS_PAGE_SIZE, onError: setError });
   const [summary, setSummary] = useState({
     kpis: { totalUsers: 0, activeUsers: 0, issuedCards: 0, activeCards: 0, totalVolume: 0 },
     votes: [],
     votingOpen: false,
     banners: [],
-    broadcasts: [],
   });
   const [showNewsletter, setShowNewsletter] = useState(false);
   const [newsletterSubject, setNewsletterSubject] = useState('');
   const [newsletterText, setNewsletterText] = useState('');
   const [newsletterDelivery, setNewsletterDelivery] = useState(null);
   const [bannerForm, setBannerForm] = useState({ title: '', placement: 'עמוד הבית', imagePath: '', imageBase64: '' });
-  const [announcements, setAnnouncements] = useState([]);
   const [announcementForm, setAnnouncementForm] = useState({ bannerText: '', orderNo: 0 });
   const [editingAnnouncementId, setEditingAnnouncementId] = useState(null);
   const [editingAnnouncementForm, setEditingAnnouncementForm] = useState({ bannerText: '', orderNo: 0, isActive: true });
-  const [groups, setGroups] = useState([]);
   const [groupForm, setGroupForm] = useState({ title: '', description: '', category: 'בית וגינה', region: 'כל הארץ', supplier: '', closesAt: '', inventory: '', targetPrice: '', imageBase64: '' });
   const [groupTab, setGroupTab] = useState('active');
   const [editingGroupId, setEditingGroupId] = useState(null);
@@ -85,19 +119,10 @@ function AdminPage() {
   const [groupOrdersLoading, setGroupOrdersLoading] = useState(false);
   const [postFilter, setPostFilter] = useState('all');
   const [userQuery, setUserQuery] = useState('');
-  const [usersTotal, setUsersTotal] = useState(0);
-  const [usersOffset, setUsersOffset] = useState(0);
-  const [usersLoadingMore, setUsersLoadingMore] = useState(false);
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditLogsCursor, setAuditLogsCursor] = useState(null);
   const [auditLogsLoadingMore, setAuditLogsLoadingMore] = useState(false);
-  const [forumThreadsQueue, setForumThreadsQueue] = useState([]);
   const [forumThreadStatusFilter, setForumThreadStatusFilter] = useState('pending');
-  const [threadsTotal, setThreadsTotal] = useState(0);
-  const [threadsOffset, setThreadsOffset] = useState(0);
-  const [threadsLoadingMore, setThreadsLoadingMore] = useState(false);
-  const [forumBlocks, setForumBlocks] = useState([]);
-  const [contentItems, setContentItems] = useState([]);
   const [blockForm, setBlockForm] = useState({ userId: '', blockType: 'temporary', endsAt: '', reasonText: '', scope: 'forum' });
   const [contentForm, setContentForm] = useState({ itemType: 'article', title: '', text: '', imageBase64: '' });
   const [editingThreadId, setEditingThreadId] = useState(null);
@@ -118,31 +143,22 @@ function AdminPage() {
     async function loadAdmin() {
       try {
         setLoading(true);
-        const [summaryData, usersData, auditData] = await Promise.all([
+        const [summaryData, auditData] = await Promise.all([
           getAdminSummary(),
-          getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0 }),
           getAdminAuditLogs({ limit: AUDIT_LOG_PAGE_SIZE }),
         ]);
         setSummary(summaryData);
-        setUsers(usersData.users || []);
-        setUsersTotal(usersData.total || 0);
-        setUsersOffset((usersData.users || []).length);
         setAuditLogs(auditData.logs || []);
         setAuditLogsCursor(auditData.nextCursor ?? null);
-        const groupsData = await getPurchaseGroups();
-        setGroups(groupsData.groups || []);
-        const [threadsQueueData, blocksData, contentData] = await Promise.all([
-          getAdminForumThreads('pending', { limit: THREADS_PAGE_SIZE, offset: 0 }),
-          getAdminForumBlocks(),
-          getAdminCommunityContent(),
+        await Promise.all([
+          usersList.load({ search: '' }),
+          groupsList.load({ status: 'active' }),
+          threadsQueueList.load({ status: 'pending' }),
+          announcementsList.load(),
+          contentList.load(),
+          blocksList.load(),
+          broadcastsList.load(),
         ]);
-        setForumThreadsQueue(threadsQueueData.threads || []);
-        setThreadsTotal(threadsQueueData.total || 0);
-        setThreadsOffset((threadsQueueData.threads || []).length);
-        setForumBlocks(blocksData.blocks || []);
-        setContentItems(contentData.items || []);
-        const announcementsData = await getAdminAnnouncements();
-        setAnnouncements(announcementsData.announcements || []);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -160,15 +176,8 @@ function AdminPage() {
       isFirstUserQueryRun.current = false;
       return undefined;
     }
-    const timer = window.setTimeout(async () => {
-      try {
-        const data = await getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0, search: userQuery });
-        setUsers(data.users || []);
-        setUsersTotal(data.total || 0);
-        setUsersOffset((data.users || []).length);
-      } catch (err) {
-        setError(err.message);
-      }
+    const timer = window.setTimeout(() => {
+      usersList.load({ search: userQuery });
     }, 350);
     return () => window.clearTimeout(timer);
   }, [userQuery]);
@@ -180,46 +189,22 @@ function AdminPage() {
   }, [error]);
 
   async function refreshUsersAndSummary() {
-    const [summaryData, usersData, auditData] = await Promise.all([
+    const [summaryData, auditData] = await Promise.all([
       getAdminSummary(),
-      getAdminUsers({ limit: USERS_PAGE_SIZE, offset: 0, search: userQuery }),
       getAdminAuditLogs({ limit: AUDIT_LOG_PAGE_SIZE }),
     ]);
     setSummary(summaryData);
-    setUsers(usersData.users || []);
-    setUsersTotal(usersData.total || 0);
-    setUsersOffset((usersData.users || []).length);
     setAuditLogs(auditData.logs || []);
     setAuditLogsCursor(auditData.nextCursor ?? null);
-    const groupsData = await getPurchaseGroups();
-    setGroups(groupsData.groups || []);
-    const [threadsQueueData, blocksData, contentData] = await Promise.all([
-      getAdminForumThreads(forumThreadStatusFilter, { limit: THREADS_PAGE_SIZE, offset: 0 }),
-      getAdminForumBlocks(),
-      getAdminCommunityContent(),
+    await Promise.all([
+      usersList.load({ search: userQuery }),
+      groupsList.load({ status: groupTab }),
+      threadsQueueList.load({ status: forumThreadStatusFilter }),
+      announcementsList.load(),
+      contentList.load(),
+      blocksList.load(),
+      broadcastsList.load(),
     ]);
-    setForumThreadsQueue(threadsQueueData.threads || []);
-    setThreadsTotal(threadsQueueData.total || 0);
-    setThreadsOffset((threadsQueueData.threads || []).length);
-    setForumBlocks(blocksData.blocks || []);
-    setContentItems(contentData.items || []);
-    const announcementsData = await getAdminAnnouncements();
-    setAnnouncements(announcementsData.announcements || []);
-  }
-
-  async function loadMoreUsers() {
-    if (usersLoadingMore) return;
-    setUsersLoadingMore(true);
-    try {
-      const data = await getAdminUsers({ limit: USERS_PAGE_SIZE, offset: usersOffset, search: userQuery });
-      setUsers((current) => [...current, ...(data.users || [])]);
-      setUsersOffset((current) => current + (data.users || []).length);
-      setUsersTotal(data.total || 0);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setUsersLoadingMore(false);
-    }
   }
 
   async function loadMoreAuditLogs() {
@@ -236,31 +221,16 @@ function AdminPage() {
     }
   }
 
-  async function loadMoreThreads() {
-    if (threadsLoadingMore) return;
-    setThreadsLoadingMore(true);
-    try {
-      const data = await getAdminForumThreads(forumThreadStatusFilter, { limit: THREADS_PAGE_SIZE, offset: threadsOffset });
-      setForumThreadsQueue((current) => [...current, ...(data.threads || [])]);
-      setThreadsOffset((current) => current + (data.threads || []).length);
-      setThreadsTotal(data.total || 0);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setThreadsLoadingMore(false);
-    }
+  async function handleGroupTabChange(nextTab) {
+    if (nextTab === groupTab) return;
+    setGroupTab(nextTab);
+    setViewingOrdersGroupId(null);
+    await groupsList.load({ status: nextTab });
   }
 
   async function handleForumStatusFilterChange(nextStatus) {
     setForumThreadStatusFilter(nextStatus);
-    try {
-      const queueData = await getAdminForumThreads(nextStatus, { limit: THREADS_PAGE_SIZE, offset: 0 });
-      setForumThreadsQueue(queueData.threads || []);
-      setThreadsTotal(queueData.total || 0);
-      setThreadsOffset((queueData.threads || []).length);
-    } catch (err) {
-      setError(err.message);
-    }
+    await threadsQueueList.load({ status: nextStatus });
   }
 
   async function handleForumThreadDecision(threadId, status) {
@@ -526,7 +496,7 @@ function AdminPage() {
 
   async function exportToExcel() {
     let cardOrders = [];
-    let allUsers = users;
+    let allUsers = usersList.items;
     try {
       const [ordersData, usersData] = await Promise.all([getAdminCardOrders(), getAdminUsers()]);
       cardOrders = ordersData.orders || [];
@@ -839,13 +809,13 @@ function AdminPage() {
   function exportGroupOrdersToExcel(group) {
     const rows = groupOrders.map((order) => ({
       מזהה_הזמנה: order.id,
-      שם_רוכש: order.buyername,
-      טלפון: order.buyerphone,
-      אימייל: order.buyeremail,
-      סטטוס_תשלום: order.paymentstatus,
+      שם_רוכש: order.buyerName || order.buyername || '',
+      טלפון: order.buyerPhone || order.buyerphone || '',
+      אימייל: order.buyerEmail || order.buyeremail || '',
+      סטטוס_תשלום: order.paymentStatus || order.paymentstatus || '',
       סכום: order.amount,
       אסמכתת_תשלום: order.paymentreference || '',
-      תאריך_הזמנה: order.createdat,
+      תאריך_הזמנה: order.createdAt || order.createdat || '',
     }));
     const workbook = XLSX.utils.book_new();
     const sheet = XLSX.utils.json_to_sheet(rows);
@@ -877,13 +847,13 @@ function AdminPage() {
     archived: 'בארכיון',
   };
 
-  const filteredGroups = groups.filter((group) => matchesGroupTab(group, groupTab));
+  const filteredGroups = groupsList.items.filter((group) => matchesGroupTab(group, groupTab));
 
   if (loading) {
     return <section className="section-pad"><div className="container">טוען נתוני ניהול...</div></section>;
   }
 
-  const filteredUsers = users.filter((user) => {
+  const filteredUsers = usersList.items.filter((user) => {
     const query = userQuery.trim();
     if (!query) {
       return true;
@@ -1053,7 +1023,7 @@ function AdminPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setGroupTab(tab.id)}
+                    onClick={() => handleGroupTabChange(tab.id)}
                     className={groupTab === tab.id ? 'btn-teal' : 'btn-ghost'}
                     style={{ marginTop: 0 }}
                   >
@@ -1187,12 +1157,12 @@ function AdminPage() {
                                       <tbody>
                                         {groupOrders.map((order) => (
                                           <tr key={order.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyername}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyerphone}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyeremail}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.paymentstatus}</td>
+                                            <td style={{ padding: '0.4rem' }}>{order.buyerName || order.buyername || '-'}</td>
+                                            <td style={{ padding: '0.4rem' }}>{order.buyerPhone || order.buyerphone || '-'}</td>
+                                            <td style={{ padding: '0.4rem' }}>{order.buyerEmail || order.buyeremail || '-'}</td>
+                                            <td style={{ padding: '0.4rem' }}>{order.paymentStatus || order.paymentstatus || '-'}</td>
                                             <td style={{ padding: '0.4rem' }}>₪{order.amount}</td>
-                                            <td style={{ padding: '0.4rem' }}>{String(order.createdat || '').slice(0, 16).replace('T', ' ')}</td>
+                                            <td style={{ padding: '0.4rem' }}>{String(order.createdAt || order.createdat || '').slice(0, 16).replace('T', ' ')}</td>
                                           </tr>
                                         ))}
                                       </tbody>
@@ -1214,13 +1184,20 @@ function AdminPage() {
                   </tbody>
                 </table>
               </div>
+              {groupsList.offset < groupsList.total ? (
+                <div style={{ marginTop: '1rem', textAlign: 'center' }}>
+                  <button className="btn-ghost" type="button" onClick={groupsList.loadMore} disabled={groupsList.loadingMore}>
+                    {groupsList.loadingMore ? 'טוען קבוצות...' : `טען עוד קבוצות (${groupsList.offset} מתוך ${groupsList.total})`}
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             <div className="card card-body">
               <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ביצועי קבוצות רכישה</h3>
               <div style={{ width: '100%', height: '320px' }}>
                 <ResponsiveContainer>
-                  <BarChart data={groups} layout="vertical" margin={{ top: 8, right: 16, left: 16, bottom: 8 }}>
+                  <BarChart data={groupsList.items} layout="vertical" margin={{ top: 8, right: 16, left: 16, bottom: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" tick={{ fontSize: 12 }} />
                     <YAxis type="category" dataKey="title" width={130} tick={{ fontSize: 12 }} />
@@ -1253,7 +1230,7 @@ function AdminPage() {
                 ))}
               </div>
               <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {forumThreadsQueue.length ? forumThreadsQueue.map((thread) => (
+                {threadsQueueList.items.length ? threadsQueueList.items.map((thread) => (
                   <div key={thread.id} className="tile">
                     {editingThreadId === thread.id ? (
                       <div style={{ display: 'grid', gap: '0.55rem' }}>
@@ -1328,9 +1305,9 @@ function AdminPage() {
                   </div>
                 )) : <div style={{ color: 'var(--ink-soft)' }}>אין אשכולות ממתינים כרגע.</div>}
               </div>
-              {forumThreadsQueue.length < threadsTotal ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={loadMoreThreads} disabled={threadsLoadingMore}>
-                  {threadsLoadingMore ? 'טוען...' : 'טען עוד'}
+              {threadsQueueList.items.length < threadsQueueList.total ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={threadsQueueList.loadMore} disabled={threadsQueueList.loadingMore}>
+                  {threadsQueueList.loadingMore ? 'טוען...' : 'טען עוד'}
                 </button>
               ) : null}
             </div>
@@ -1340,7 +1317,7 @@ function AdminPage() {
               <form onSubmit={handleForumBlockSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
                 <select value={blockForm.userId} onChange={(event) => setBlockForm((current) => ({ ...current, userId: event.target.value }))} required>
                   <option value="">בחר משתמש לחסימה...</option>
-                  {users.map((u) => (
+                  {usersList.items.map((u) => (
                     <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
                   ))}
                 </select>
@@ -1359,7 +1336,7 @@ function AdminPage() {
                 <button className="btn-primary" type="submit">חסום משתמש</button>
               </form>
               <div style={{ display: 'grid', gap: '0.55rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {forumBlocks.map((block) => (
+                {blocksList.items.map((block) => (
                   <div key={block.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', alignItems: 'center' }}>
                     {editingBlockId === block.id ? (
                       <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
@@ -1395,6 +1372,11 @@ function AdminPage() {
                   </div>
                 ))}
               </div>
+              {blocksList.items.length < blocksList.total ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={blocksList.loadMore} disabled={blocksList.loadingMore}>
+                  {blocksList.loadingMore ? 'טוען...' : 'טען עוד'}
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -1419,7 +1401,7 @@ function AdminPage() {
                 <button className="btn-primary" type="submit">הוסף פריט תוכן</button>
               </form>
               <div style={{ display: 'grid', gap: '0.6rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {contentItems.map((item) => (
+                {contentList.items.map((item) => (
                   <div key={item.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem' }}>
                     {editingContentId === item.id ? (
                       <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
@@ -1461,6 +1443,11 @@ function AdminPage() {
                   </div>
                 ))}
               </div>
+              {contentList.items.length < contentList.total ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={contentList.loadMore} disabled={contentList.loadingMore}>
+                  {contentList.loadingMore ? 'טוען...' : 'טען עוד'}
+                </button>
+              ) : null}
             </div>
 
           </div>
@@ -1545,12 +1532,12 @@ function AdminPage() {
                   ))}
                 </tbody>
               </table>
-              {usersTotal > 0 && (
+              {usersList.total > 0 && (
                 <p style={{ marginTop: '0.75rem', color: 'var(--ink-soft)', fontSize: '0.9rem' }}>
-                  מציג {filteredUsers.length} מתוך {usersTotal} משתמשים
-                  {users.length < usersTotal ? (
-                    <button className="btn-ghost" style={{ marginTop: 0, marginRight: '0.75rem' }} type="button" onClick={loadMoreUsers} disabled={usersLoadingMore}>
-                      {usersLoadingMore ? 'טוען...' : 'טען עוד'}
+                  מציג {filteredUsers.length} מתוך {usersList.total} משתמשים
+                  {usersList.items.length < usersList.total ? (
+                    <button className="btn-ghost" style={{ marginTop: 0, marginRight: '0.75rem' }} type="button" onClick={usersList.loadMore} disabled={usersList.loadingMore}>
+                      {usersList.loadingMore ? 'טוען...' : 'טען עוד'}
                     </button>
                   ) : null}
                 </p>
@@ -1646,7 +1633,7 @@ function AdminPage() {
             <div className="card card-body">
               <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>יומן דיוור</h3>
               <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {summary.broadcasts.length ? summary.broadcasts.map((item) => (
+                {broadcastsList.items.length ? broadcastsList.items.map((item) => (
                   <div key={item.id} className="tile">
                     <div style={{ fontWeight: 700 }}>{item.subject}</div>
                     <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>נשלח ל-{item.recipients} מנויים</div>
@@ -1654,6 +1641,11 @@ function AdminPage() {
                   </div>
                 )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נשלחו הודעות מרוכזות.</div>}
               </div>
+              {broadcastsList.items.length < broadcastsList.total ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={broadcastsList.loadMore} disabled={broadcastsList.loadingMore}>
+                  {broadcastsList.loadingMore ? 'טוען...' : 'טען עוד'}
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -1666,7 +1658,7 @@ function AdminPage() {
                 <button className="btn-primary" type="submit" style={{ marginTop: 0 }}>הוסף הודעה</button>
               </form>
               <div style={{ display: 'grid', gap: '0.65rem' }}>
-                {announcements.length ? announcements.map((announcement) => (
+                {announcementsList.items.length ? announcementsList.items.map((announcement) => (
                   <div key={announcement.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'center' }}>
                     {editingAnnouncementId === announcement.id ? (
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '0.5rem', width: '100%' }}>
@@ -1695,6 +1687,11 @@ function AdminPage() {
                   </div>
                 )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נוספו הודעות מנהל.</div>}
               </div>
+              {announcementsList.items.length < announcementsList.total ? (
+                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={announcementsList.loadMore} disabled={announcementsList.loadingMore}>
+                  {announcementsList.loadingMore ? 'טוען...' : 'טען עוד'}
+                </button>
+              ) : null}
             </div>
           </div>
 

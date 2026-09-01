@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createCardOrder, getCardBenefits } from '../services/api.js';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { mergeBenefitsByPartner } from '../utils/benefitsCatalog.js';
 
 const cardTypes = [
   {
@@ -146,7 +147,7 @@ function CardsPage() {
     setBenefitsLoading(true);
     try {
       const data = await getCardBenefits(cardId);
-      setBenefits(data.benefits || []);
+      setBenefits(mergeBenefitsByPartner(data.benefits));
     } catch (requestError) {
       setBenefitsError(requestError.message);
     } finally {
@@ -277,7 +278,6 @@ function CardsPage() {
                     <option value="">בחרו נקודה</option>
                     {pickupPoints.map((point) => <option key={point} value={point}>{point}</option>)}
                   </select>
-                  <small className="field-help">הנקודות המוצגות הן הדגמה זמנית. הן יוחלפו בנקודות האמיתיות לפני ההשקה.</small>
                 </div>
               )}
               {error && <p style={{ color: 'var(--coral)', margin: 0 }}>{error}</p>}

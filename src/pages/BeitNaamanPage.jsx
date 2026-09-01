@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getCardBenefits } from '../services/api.js';
+import { mergeBenefitsByPartner } from '../utils/benefitsCatalog.js';
 
 function CardVisual({ variant }) {
   const isSilver = variant === 'men';
@@ -90,8 +91,8 @@ export default function BeitNaamanPage() {
       .then(([menData, womenData]) => {
         if (!mounted) return;
         setBenefitsByAudience({
-          men: Array.isArray(menData.benefits) ? menData.benefits : [],
-          women: Array.isArray(womenData.benefits) ? womenData.benefits : [],
+          men: mergeBenefitsByPartner(menData.benefits),
+          women: mergeBenefitsByPartner(womenData.benefits),
         });
         setError('');
       })

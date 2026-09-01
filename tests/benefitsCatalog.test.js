@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesBusinessName, normalizePartnerKey } from '../src/utils/benefitsCatalog.js';
+import { matchesBusinessName, mergeBenefitsByPartner, normalizePartnerKey } from '../src/utils/benefitsCatalog.js';
 import { BENEFITS_BUSINESSES } from '../src/data/benefitsData.js';
 
 test('normalizePartnerKey collapses same-brand branch variants into one canonical key', () => {
@@ -10,6 +10,18 @@ test('normalizePartnerKey collapses same-brand branch variants into one canonica
   assert.equal(normalizePartnerKey('אקסוס רב שפע'), 'אקסוס');
   assert.equal(normalizePartnerKey('בזאר שטראוס - ביתר'), 'בזאר שטראוס');
   assert.equal(normalizePartnerKey('בזאר שטראוס קניון רמות ביגוד'), 'בזאר שטראוס');
+  assert.equal(normalizePartnerKey('רפאלי - כל הסניפים'), 'רפאלי');
+  assert.equal(normalizePartnerKey('רפאלי - רבי עקיבא'), 'רפאלי');
+});
+
+test('mergeBenefitsByPartner shows branch variants as one business', () => {
+  const benefits = mergeBenefitsByPartner([
+    { id: 'rafaeli-all', name: 'רפאלי - כל הסניפים', branches: [{ city: 'ירושלים' }] },
+    { id: 'rafaeli-akiva', name: 'רפאלי - רבי עקיבא', branches: [{ city: 'בני ברק' }] },
+  ]);
+
+  assert.equal(benefits.length, 1);
+  assert.equal(benefits[0].branches.length, 2);
 });
 
 test('multi-word business searches require every query word to match', () => {

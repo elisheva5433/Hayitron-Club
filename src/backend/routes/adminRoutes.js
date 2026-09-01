@@ -12,6 +12,7 @@ import {
 	createCommunityPostController,
 	createBannerController,
 	createBroadcastController,
+	broadcastsController,
 	createAdminAnnouncementController,
 	purchaseGroupsController,
 	updateAdminPostController,
@@ -76,6 +77,7 @@ router.post('/announcements', createAdminAnnouncementController);
 router.patch('/announcements/:announcementId', updateAdminAnnouncementController);
 router.delete('/announcements/:announcementId', deleteAdminAnnouncementController);
 router.post('/broadcasts', createBroadcastController);
+router.get('/broadcasts', broadcastsController);
 router.get('/forum/threads', forumQueueController);
 router.patch('/forum/threads/:threadId', forumThreadStatusController);
 router.get('/forum/threads/:threadId/replies', forumThreadRepliesController);
