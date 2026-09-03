@@ -1,19 +1,12 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import { useEffect, useRef, useState } from 'react';
 import { useAdminAuth } from '../context/AdminAuthContext';
-import VotingManagementPanel from '../components/VotingManagementPanel';
 import { usePaginatedList } from '../hooks/usePaginatedList';
+import AdminOverviewTab from '../components/admin/AdminOverviewTab';
+import AdminUsersTab from '../components/admin/AdminUsersTab';
+import AdminGroupsTab from '../components/admin/AdminGroupsTab';
+import AdminForumTab from '../components/admin/AdminForumTab';
+import AdminMarketingTab from '../components/admin/AdminMarketingTab';
+import AdminAuditTab from '../components/admin/AdminAuditTab';
 import {
   createBanner,
   createBroadcast,
@@ -51,7 +44,14 @@ import {
 } from '../services/api';
 import * as XLSX from 'xlsx';
 
-const CHART_COLORS = ['#2f6f62', '#c9a050', '#c1483d', '#6c7a9a', '#184f41'];
+const ADMIN_TABS = [
+  { id: 'overview', label: 'סקירה כללית' },
+  { id: 'users', label: 'משתמשים' },
+  { id: 'groups', label: 'קבוצות רכישה' },
+  { id: 'forum', label: 'פורום וקהילה' },
+  { id: 'marketing', label: 'שיווק ותוכן' },
+  { id: 'audit', label: 'יומן פעולות' },
+];
 const USERS_PAGE_SIZE = 15;
 const AUDIT_LOG_PAGE_SIZE = 20;
 const THREADS_PAGE_SIZE = 10;
@@ -88,6 +88,7 @@ function fetchBroadcastsPage({ limit, offset }) {
 function AdminPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('overview');
   const { adminUser, logout: logoutAdmin } = useAdminAuth();
   const usersList = usePaginatedList({ fetchPage: fetchUsersPage, pageSize: USERS_PAGE_SIZE, initialFilters: { search: '' }, onError: setError });
   const groupsList = usePaginatedList({ fetchPage: fetchGroupsPage, pageSize: GROUPS_PAGE_SIZE, initialFilters: { status: 'active' }, onError: setError });
@@ -886,6 +887,19 @@ function AdminPage() {
 
       <section className="section-pad">
         <div className="container">
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '2rem', position: 'sticky', top: 0, zIndex: 5, background: 'var(--paper)', paddingTop: '0.5rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--line)' }}>
+            {ADMIN_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={activeTab === tab.id ? 'btn-teal' : 'btn-ghost'}
+                style={{ marginTop: 0 }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           {newsletterDelivery ? (
             <div style={{ marginBottom: '1rem', padding: '0.85rem 1rem', borderRadius: '12px', background: 'rgba(47,111,98,0.08)' }}>
               <strong>סטטוס דיוור:</strong> {newsletterDelivery.provider === 'resend' ? `נשלח ל-${newsletterDelivery.delivered} נמענים תקינים מתוך ${newsletterDelivery.requestedRecipients || newsletterDelivery.delivered}` : `לא נשלח. חסר חיבור פעיל ל-Resend, ${newsletterDelivery.skipped} נמענים דולגו`}
@@ -898,856 +912,152 @@ function AdminPage() {
             </div>
           ) : null}
 
-          {/* KPIs */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <div className="eyebrow" style={{ color: 'var(--teal)', marginBottom: '0.5rem' }}>משתמשים פעילים</div>
-              <div className="font-num" style={{ fontSize: '2.5rem', fontWeight: 700, color: 'var(--ink)' }}>{summary.kpis.activeUsers}</div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--ink-soft)' }}>מתוך {summary.kpis.totalUsers} חברי מערכת</div>
-            </div>
-            <div className="card card-body">
-              <div className="eyebrow" style={{ color: 'var(--gold-soft)', marginBottom: '0.5rem' }}>כרטיסים שהונפקו</div>
-              <div className="font-num" style={{ fontSize: '2.5rem', fontWeight: 700, color: 'var(--ink)' }}>{summary.kpis.issuedCards}</div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--ink-soft)' }}>{summary.kpis.activeCards} כרטיסים פעילים כרגע</div>
-            </div>
-            <div className="card card-body">
-              <div className="eyebrow" style={{ color: 'var(--coral)', marginBottom: '0.5rem' }}>סה״כ יתרות</div>
-              <div className="font-num" style={{ fontSize: '2.5rem', fontWeight: 700, color: 'var(--ink)' }}>₪{summary.kpis.totalVolume}</div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--ink-soft)' }}>בחשבונות משתמשים</div>
-            </div>
-          </div>
+          {activeTab === 'overview' && (
+            <AdminOverviewTab summary={summary} refreshUsersAndSummary={refreshUsersAndSummary} />
+          )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.2rem' }}>תוצאות הצבעה מובילות</h3>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {summary.votes.length ? summary.votes.map((vote) => (
-                  <div key={vote.optionId}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                      <span style={{ fontWeight: 600 }}>{vote.candidateName || vote.optionId}</span>
-                      <span className="font-num">{vote.count}</span>
-                    </div>
-                    <div style={{ height: '10px', borderRadius: '999px', background: 'var(--paper-2)', overflow: 'hidden' }}>
-                      <div style={{ width: `${Math.min(100, Number(vote.count) * 12)}%`, height: '100%', background: 'linear-gradient(90deg, var(--gold), var(--teal))' }} />
-                    </div>
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין אין נתוני הצבעה להצגה.</div>}
-              </div>
-            </div>
-          </div>
-          <VotingManagementPanel votingOpen={summary.votingOpen} onUpdated={refreshUsersAndSummary} />
+          {activeTab === 'groups' && (
+            <AdminGroupsTab
+              groupForm={groupForm}
+              setGroupForm={setGroupForm}
+              handleGroupSubmit={handleGroupSubmit}
+              handleGroupImageFileChange={handleGroupImageFileChange}
+              GROUP_TABS={GROUP_TABS}
+              groupTab={groupTab}
+              handleGroupTabChange={handleGroupTabChange}
+              filteredGroups={filteredGroups}
+              editingGroupId={editingGroupId}
+              editingGroupForm={editingGroupForm}
+              setEditingGroupForm={setEditingGroupForm}
+              handleEditingGroupFileChange={handleEditingGroupFileChange}
+              saveGroupEdit={saveGroupEdit}
+              setEditingGroupId={setEditingGroupId}
+              startGroupEdit={startGroupEdit}
+              handleGroupStatus={handleGroupStatus}
+              viewingOrdersGroupId={viewingOrdersGroupId}
+              handleToggleGroupOrders={handleToggleGroupOrders}
+              handleGroupDelete={handleGroupDelete}
+              groupOrdersLoading={groupOrdersLoading}
+              groupOrders={groupOrders}
+              exportGroupOrdersToExcel={exportGroupOrdersToExcel}
+              groupsList={groupsList}
+              groupStatusLabels={groupStatusLabels}
+            />
+          )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.1rem' }}>פילוח עסקאות לפי קטגוריה</h3>
-              <div style={{ width: '100%', height: '250px' }}>
-                <ResponsiveContainer>
-                  <BarChart data={summary.charts.categories}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Bar dataKey="total" radius={[8, 8, 0, 0]}>
-                      {summary.charts.categories.map((entry, index) => <Cell key={entry.label} fill={CHART_COLORS[index % CHART_COLORS.length]} />)}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+          {activeTab === 'users' && (
+            <AdminUsersTab
+              usersList={usersList}
+              userQuery={userQuery}
+              setUserQuery={setUserQuery}
+              filteredUsers={filteredUsers}
+              exportToExcel={exportToExcel}
+              handleUserStatus={handleUserStatus}
+              handleCredit={handleCredit}
+              toggleBanHistory={toggleBanHistory}
+              banHistoryUserId={banHistoryUserId}
+              banHistoryLoading={banHistoryLoading}
+              banHistory={banHistory}
+            />
+          )}
 
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.1rem' }}>פילוח עסקאות לפי אזור</h3>
-              <div style={{ width: '100%', height: '250px' }}>
-                <ResponsiveContainer>
-                  <PieChart>
-                    <Pie data={summary.charts.regions} dataKey="total" nameKey="label" outerRadius={90} innerRadius={45} paddingAngle={3}>
-                      {summary.charts.regions.map((entry, index) => <Cell key={entry.label} fill={CHART_COLORS[index % CHART_COLORS.length]} />)}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+          {activeTab === 'forum' && (
+            <AdminForumTab
+              forumThreadStatusFilter={forumThreadStatusFilter}
+              handleForumStatusFilterChange={handleForumStatusFilterChange}
+              threadsQueueList={threadsQueueList}
+              editingThreadId={editingThreadId}
+              editingThreadForm={editingThreadForm}
+              setEditingThreadForm={setEditingThreadForm}
+              saveThreadEdit={saveThreadEdit}
+              setEditingThreadId={setEditingThreadId}
+              startThreadEdit={startThreadEdit}
+              handleForumThreadDecision={handleForumThreadDecision}
+              handleThreadDelete={handleThreadDelete}
+              openQuickBlock={openQuickBlock}
+              quickBlockThreadId={quickBlockThreadId}
+              toggleThreadReplies={toggleThreadReplies}
+              viewingRepliesThreadId={viewingRepliesThreadId}
+              threadRepliesLoading={threadRepliesLoading}
+              threadReplies={threadReplies}
+              handleReplyDelete={handleReplyDelete}
+              quickBlockForm={quickBlockForm}
+              setQuickBlockForm={setQuickBlockForm}
+              submitQuickBlock={submitQuickBlock}
+              setQuickBlockThreadId={setQuickBlockThreadId}
+              blockForm={blockForm}
+              setBlockForm={setBlockForm}
+              usersList={usersList}
+              handleForumBlockSubmit={handleForumBlockSubmit}
+              blocksList={blocksList}
+              editingBlockId={editingBlockId}
+              editingBlockForm={editingBlockForm}
+              setEditingBlockForm={setEditingBlockForm}
+              saveBlockEdit={saveBlockEdit}
+              setEditingBlockId={setEditingBlockId}
+              handleCancelBlock={handleCancelBlock}
+              startBlockEdit={startBlockEdit}
+              contentForm={contentForm}
+              setContentForm={setContentForm}
+              handleContentSubmit={handleContentSubmit}
+              handleContentImageFileChange={handleContentImageFileChange}
+              contentList={contentList}
+              editingContentId={editingContentId}
+              editingContentForm={editingContentForm}
+              setEditingContentForm={setEditingContentForm}
+              handleEditingContentImageFileChange={handleEditingContentImageFileChange}
+              saveContentEdit={saveContentEdit}
+              setEditingContentId={setEditingContentId}
+              handleContentToggle={handleContentToggle}
+              startContentEdit={startContentEdit}
+              handleContentDelete={handleContentDelete}
+              postFilter={postFilter}
+              setPostFilter={setPostFilter}
+              filteredPosts={filteredPosts}
+              handlePostStatus={handlePostStatus}
+              summary={summary}
+            />
+          )}
 
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.1rem' }}>עסקים מובילים</h3>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {summary.charts.businesses.map((item) => (
-                  <div key={item.label} className="tile" style={{ padding: '0.8rem 0.9rem' }}>
-                    <div style={{ fontWeight: 700 }}>{item.label}</div>
-                    <div className="font-num" style={{ color: 'var(--teal)' }}>₪{Math.round(item.total)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          {activeTab === 'marketing' && (
+            <AdminMarketingTab
+              bannerForm={bannerForm}
+              setBannerForm={setBannerForm}
+              handleBannerSubmit={handleBannerSubmit}
+              handleBannerFileChange={handleBannerFileChange}
+              summary={summary}
+              handleBannerStatus={handleBannerStatus}
+              broadcastsList={broadcastsList}
+              announcementForm={announcementForm}
+              setAnnouncementForm={setAnnouncementForm}
+              handleAnnouncementSubmit={handleAnnouncementSubmit}
+              announcementsList={announcementsList}
+              editingAnnouncementId={editingAnnouncementId}
+              editingAnnouncementForm={editingAnnouncementForm}
+              setEditingAnnouncementForm={setEditingAnnouncementForm}
+              saveAnnouncementEdit={saveAnnouncementEdit}
+              setEditingAnnouncementId={setEditingAnnouncementId}
+              handleAnnouncementToggle={handleAnnouncementToggle}
+              startAnnouncementEdit={startAnnouncementEdit}
+              handleAnnouncementDelete={handleAnnouncementDelete}
+              showNewsletter={showNewsletter}
+              setShowNewsletter={setShowNewsletter}
+              newsletterSubject={newsletterSubject}
+              setNewsletterSubject={setNewsletterSubject}
+              newsletterText={newsletterText}
+              setNewsletterText={setNewsletterText}
+              sendNewsletter={sendNewsletter}
+            />
+          )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ניהול קבוצות רכישה</h3>
-              <form onSubmit={handleGroupSubmit} style={{ display: 'grid', gap: '0.75rem', marginBottom: '1.5rem' }}>
-                <input placeholder="שם קבוצת רכישה" value={groupForm.title} onChange={(event) => setGroupForm((current) => ({ ...current, title: event.target.value }))} />
-                <textarea placeholder="תיאור המוצר" value={groupForm.description} onChange={(event) => setGroupForm((current) => ({ ...current, description: event.target.value }))} style={{ minHeight: '70px', resize: 'vertical' }} />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                  <select value={groupForm.category} onChange={(event) => setGroupForm((current) => ({ ...current, category: event.target.value }))}>
-                    <option>בית וגינה</option>
-                    <option>חינוך</option>
-                    <option>אוכל ומסעדנות</option>
-                    <option>פנאי ותיירות</option>
-                  </select>
-                  <select value={groupForm.region} onChange={(event) => setGroupForm((current) => ({ ...current, region: event.target.value }))}>
-                    <option>כל הארץ</option>
-                    <option>גוש דן</option>
-                    <option>ירושלים והסביבה</option>
-                    <option>חיפה והצפון</option>
-                  </select>
-                  <input type="number" placeholder="מחיר יעד" value={groupForm.targetPrice} onChange={(event) => setGroupForm((current) => ({ ...current, targetPrice: event.target.value }))} />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                  <input placeholder="ספק" value={groupForm.supplier} onChange={(event) => setGroupForm((current) => ({ ...current, supplier: event.target.value }))} />
-                  <input type="date" value={groupForm.closesAt} onChange={(event) => setGroupForm((current) => ({ ...current, closesAt: event.target.value }))} />
-                  <input type="number" placeholder="יעד רוכשים / מלאי" value={groupForm.inventory} onChange={(event) => setGroupForm((current) => ({ ...current, inventory: event.target.value }))} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--ink-soft)', marginBottom: '0.35rem' }}>תמונת מוצר</label>
-                  <input type="file" accept="image/*" onChange={handleGroupImageFileChange} />
-                  {groupForm.imageBase64 ? (
-                    <img src={groupForm.imageBase64} alt="תצוגה מקדימה" style={{ marginTop: '0.5rem', height: '90px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)' }} />
-                  ) : null}
-                </div>
-                <button className="btn-primary" type="submit">צור קבוצה (טיוטה)</button>
-              </form>
-
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-                {GROUP_TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => handleGroupTabChange(tab.id)}
-                    className={groupTab === tab.id ? 'btn-teal' : 'btn-ghost'}
-                    style={{ marginTop: 0 }}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
-                  <thead>
-                    <tr style={{ borderBottom: '2px solid var(--line)' }}>
-                      <th style={{ textAlign: 'right', padding: '0.6rem', fontWeight: 700 }}>קבוצה</th>
-                      <th style={{ textAlign: 'right', padding: '0.6rem', fontWeight: 700 }}>פתיחה / סגירה</th>
-                      <th style={{ textAlign: 'right', padding: '0.6rem', fontWeight: 700 }}>נרשמים / יעד</th>
-                      <th style={{ textAlign: 'right', padding: '0.6rem', fontWeight: 700 }}>סטטוס</th>
-                      <th style={{ textAlign: 'right', padding: '0.6rem', fontWeight: 700 }}>פעולות</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredGroups.length ? filteredGroups.map((group) => (
-                      <Fragment key={group.id}>
-                        {editingGroupId === group.id ? (
-                          <tr key={`${group.id}-edit`} style={{ borderBottom: '1px solid var(--line)' }}>
-                            <td colSpan={5} style={{ padding: '0.75rem' }}>
-                              <div style={{ display: 'grid', gap: '0.6rem' }}>
-                                <input placeholder="שם קבוצת רכישה" value={editingGroupForm.title} onChange={(event) => setEditingGroupForm((current) => ({ ...current, title: event.target.value }))} />
-                                <textarea placeholder="תיאור המוצר" value={editingGroupForm.description} onChange={(event) => setEditingGroupForm((current) => ({ ...current, description: event.target.value }))} style={{ minHeight: '60px', resize: 'vertical' }} />
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
-                                  <input placeholder="קטגוריה" value={editingGroupForm.category} onChange={(event) => setEditingGroupForm((current) => ({ ...current, category: event.target.value }))} />
-                                  <input placeholder="אזור" value={editingGroupForm.region} onChange={(event) => setEditingGroupForm((current) => ({ ...current, region: event.target.value }))} />
-                                  <input type="number" placeholder="מחיר יעד" value={editingGroupForm.targetPrice} onChange={(event) => setEditingGroupForm((current) => ({ ...current, targetPrice: event.target.value }))} />
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
-                                  <input placeholder="ספק" value={editingGroupForm.supplier} onChange={(event) => setEditingGroupForm((current) => ({ ...current, supplier: event.target.value }))} />
-                                  <input type="date" value={editingGroupForm.closesAt} onChange={(event) => setEditingGroupForm((current) => ({ ...current, closesAt: event.target.value }))} />
-                                  <input type="number" placeholder="יעד רוכשים / מלאי" value={editingGroupForm.inventory} onChange={(event) => setEditingGroupForm((current) => ({ ...current, inventory: event.target.value }))} />
-                                </div>
-                                <div>
-                                  <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--ink-soft)', marginBottom: '0.35rem' }}>תמונת מוצר</label>
-                                  <input type="file" accept="image/*" onChange={handleEditingGroupFileChange} />
-                                  {(editingGroupForm.imageBase64 || editingGroupForm.imageUrl) ? (
-                                    <img src={editingGroupForm.imageBase64 || editingGroupForm.imageUrl} alt="תצוגה מקדימה" style={{ marginTop: '0.5rem', height: '80px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)' }} />
-                                  ) : null}
-                                </div>
-                                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                  <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveGroupEdit(group.id)}>שמור עריכה</button>
-                                  <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingGroupId(null)}>בטל</button>
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        ) : (
-                          <tr key={group.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                            <td style={{ padding: '0.6rem' }}>
-                              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                                {group.imageUrl ? (
-                                  <img src={group.imageUrl} alt={group.title} style={{ width: '46px', height: '46px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }} />
-                                ) : null}
-                                <div>
-                                  <div style={{ fontWeight: 700 }}>{group.title}</div>
-                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{group.category} · {group.region}</div>
-                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>₪{group.targetPrice} · {group.supplier || 'ללא ספק'}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td style={{ padding: '0.6rem', fontSize: '0.85rem', color: 'var(--ink-soft)' }}>
-                              <div>פתיחה: {group.openDate ? String(group.openDate).slice(0, 10) : 'לא הוגדר'}</div>
-                              <div>סגירה: {group.closesAt ? String(group.closesAt).slice(0, 10) : 'לא הוגדר'}</div>
-                            </td>
-                            <td style={{ padding: '0.6rem' }}>
-                              {group.quantitySold ?? group.participants ?? 0} מתוך {group.quantityMax || group.inventory || '∞'}
-                            </td>
-                            <td style={{ padding: '0.6rem' }}>
-                              <span style={{
-                                display: 'inline-block',
-                                padding: '0.25rem 0.6rem',
-                                borderRadius: '999px',
-                                background: group.status === 'active' ? 'rgba(47,111,98,0.12)' : group.status === 'archived' ? 'rgba(120,120,120,0.15)' : 'rgba(193,72,61,0.12)',
-                                color: group.status === 'active' ? 'var(--teal)' : group.status === 'archived' ? 'var(--ink-soft)' : 'var(--coral)',
-                                fontSize: '0.78rem',
-                                fontWeight: 600,
-                              }}>
-                                {groupStatusLabels[group.status] || group.status}
-                              </span>
-                            </td>
-                            <td style={{ padding: '0.6rem' }}>
-                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', padding: '0.3rem 0.6rem' }} type="button" onClick={() => startGroupEdit(group)}>עריכה</button>
-                                {group.status !== 'active' && group.status !== 'archived' ? (
-                                  <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem', padding: '0.3rem 0.6rem' }} type="button" onClick={() => handleGroupStatus(group.id, 'active')}>
-                                    {group.status === 'closed' || group.status === 'sold_out' ? 'פתיחה מחדש' : 'פתיחה'}
-                                  </button>
-                                ) : null}
-                                {group.status === 'active' ? (
-                                  <button className="btn-primary" style={{ marginTop: 0, fontSize: '0.8rem', padding: '0.3rem 0.6rem' }} type="button" onClick={() => handleGroupStatus(group.id, 'closed')}>סגירה ידנית</button>
-                                ) : null}
-                                <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', padding: '0.3rem 0.6rem' }} type="button" onClick={() => handleToggleGroupOrders(group.id)}>
-                                  {viewingOrdersGroupId === group.id ? 'סגור נרשמים' : 'נרשמים / הזמנות'}
-                                </button>
-                                {group.status !== 'archived' ? (
-                                  <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', padding: '0.3rem 0.6rem', color: 'var(--coral)' }} type="button" onClick={() => handleGroupDelete(group)}>מחיקה / ארכוב</button>
-                                ) : null}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                        {viewingOrdersGroupId === group.id ? (
-                          <tr key={`${group.id}-orders`} style={{ borderBottom: '1px solid var(--line)' }}>
-                            <td colSpan={5} style={{ padding: '0.75rem', background: 'var(--paper-2)' }}>
-                              {groupOrdersLoading ? (
-                                <div style={{ color: 'var(--ink-soft)' }}>טוען נרשמים...</div>
-                              ) : groupOrders.length ? (
-                                <div style={{ display: 'grid', gap: '0.6rem' }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <strong>{groupOrders.length} נרשמים</strong>
-                                    <button className="btn-teal" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => exportGroupOrdersToExcel(group)}>📥 ייצוא Excel</button>
-                                  </div>
-                                  <div style={{ overflowX: 'auto' }}>
-                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                                      <thead>
-                                        <tr style={{ borderBottom: '1px solid var(--line)' }}>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>שם רוכש</th>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>טלפון</th>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>אימייל</th>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>סטטוס תשלום</th>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>סכום</th>
-                                          <th style={{ textAlign: 'right', padding: '0.4rem' }}>תאריך</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {groupOrders.map((order) => (
-                                          <tr key={order.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyerName || order.buyername || '-'}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyerPhone || order.buyerphone || '-'}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.buyerEmail || order.buyeremail || '-'}</td>
-                                            <td style={{ padding: '0.4rem' }}>{order.paymentStatus || order.paymentstatus || '-'}</td>
-                                            <td style={{ padding: '0.4rem' }}>₪{order.amount}</td>
-                                            <td style={{ padding: '0.4rem' }}>{String(order.createdAt || order.createdat || '').slice(0, 16).replace('T', ' ')}</td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div style={{ color: 'var(--ink-soft)' }}>עדיין אין נרשמים לקבוצה זו.</div>
-                              )}
-                            </td>
-                          </tr>
-                        ) : null}
-                      </Fragment>
-                    )) : (
-                      <tr>
-                        <td colSpan={5} style={{ padding: '1rem', color: 'var(--ink-soft)' }}>אין קבוצות רכישה בתצוגה זו.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {groupsList.offset < groupsList.total ? (
-                <div style={{ marginTop: '1rem', textAlign: 'center' }}>
-                  <button className="btn-ghost" type="button" onClick={groupsList.loadMore} disabled={groupsList.loadingMore}>
-                    {groupsList.loadingMore ? 'טוען קבוצות...' : `טען עוד קבוצות (${groupsList.offset} מתוך ${groupsList.total})`}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ביצועי קבוצות רכישה</h3>
-              <div style={{ width: '100%', height: '320px' }}>
-                <ResponsiveContainer>
-                  <BarChart data={groupsList.items} layout="vertical" margin={{ top: 8, right: 16, left: 16, bottom: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                    <XAxis type="number" tick={{ fontSize: 12 }} />
-                    <YAxis type="category" dataKey="title" width={130} tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Bar dataKey="participants" radius={[0, 8, 8, 0]} fill="#2f6f62" />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>אישור אשכולות פורום</h3>
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem', flexWrap: 'wrap' }}>
-                {[
-                  { id: 'pending', label: 'ממתינים' },
-                  { id: 'approved', label: 'מאושרים' },
-                  { id: 'rejected', label: 'נדחו' },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleForumStatusFilterChange(item.id)}
-                    className={forumThreadStatusFilter === item.id ? 'btn-teal' : 'btn-ghost'}
-                    style={{ marginTop: 0 }}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {threadsQueueList.items.length ? threadsQueueList.items.map((thread) => (
-                  <div key={thread.id} className="tile">
-                    {editingThreadId === thread.id ? (
-                      <div style={{ display: 'grid', gap: '0.55rem' }}>
-                        <input value={editingThreadForm.title} onChange={(event) => setEditingThreadForm((current) => ({ ...current, title: event.target.value }))} placeholder="כותרת" />
-                        <textarea value={editingThreadForm.text} onChange={(event) => setEditingThreadForm((current) => ({ ...current, text: event.target.value }))} placeholder="תוכן" style={{ minHeight: '80px', resize: 'vertical' }} />
-                        <input value={editingThreadForm.keywords} onChange={(event) => setEditingThreadForm((current) => ({ ...current, keywords: event.target.value }))} placeholder="מילות מפתח" />
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button className="btn-teal" style={{ marginTop: 0 }} onClick={() => saveThreadEdit(thread.id)} type="button">שמור עריכה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => setEditingThreadId(null)} type="button">בטל</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div style={{ fontWeight: 700 }}>{thread.title}</div>
-                        <div style={{ fontSize: '0.85rem', color: 'var(--ink-soft)' }}>{thread.category} · {thread.authorName}</div>
-                        <p style={{ marginBottom: '0.6rem' }}>{thread.text}</p>
-                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                          <button className="btn-teal" style={{ marginTop: 0 }} onClick={() => handleForumThreadDecision(thread.id, 'approved')} type="button">אשר</button>
-                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => handleForumThreadDecision(thread.id, 'rejected')} type="button">דחה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => startThreadEdit(thread)} type="button">עריכה מלאה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0, color: 'var(--coral)' }} onClick={() => handleThreadDelete(thread.id)} type="button">מחיקה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => openQuickBlock(thread)} type="button">
-                            {quickBlockThreadId === thread.id ? 'סגור חסימה מהירה' : 'חסימת משתמש'}
-                          </button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => toggleThreadReplies(thread.id)} type="button">
-                            {viewingRepliesThreadId === thread.id ? 'סגור תגובות' : 'תגובות'}
-                          </button>
-                        </div>
-                        {viewingRepliesThreadId === thread.id ? (
-                          <div className="tile" style={{ marginTop: '0.6rem', background: 'var(--paper-2)', display: 'grid', gap: '0.5rem' }}>
-                            {threadRepliesLoading ? (
-                              <div style={{ color: 'var(--ink-soft)' }}>טוען תגובות...</div>
-                            ) : threadReplies.length ? (
-                              threadReplies.map((reply) => (
-                                <div key={reply.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start', borderBottom: '1px solid var(--line)', paddingBottom: '0.5rem' }}>
-                                  <div>
-                                    <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>{reply.authorname}</div>
-                                    <div style={{ fontSize: '0.85rem' }}>{reply.text}</div>
-                                    <div style={{ fontSize: '0.75rem', color: 'var(--ink-soft)' }}>{String(reply.createdat || '').slice(0, 16).replace('T', ' ')}</div>
-                                  </div>
-                                  <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)', flexShrink: 0 }} type="button" onClick={() => handleReplyDelete(reply.id)}>מחיקה</button>
-                                </div>
-                              ))
-                            ) : (
-                              <div style={{ color: 'var(--ink-soft)' }}>אין תגובות לאשכול זה.</div>
-                            )}
-                          </div>
-                        ) : null}
-                        {quickBlockThreadId === thread.id ? (
-                          <div className="tile" style={{ marginTop: '0.6rem', background: 'var(--paper-2)', display: 'grid', gap: '0.5rem' }}>
-                            <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>חסימת {thread.authorName}</div>
-                            <select value={quickBlockForm.scope} onChange={(event) => setQuickBlockForm((current) => ({ ...current, scope: event.target.value }))}>
-                              <option value="forum">חסימת פורום בלבד</option>
-                              <option value="account">חסימת חשבון מלאה</option>
-                            </select>
-                            <select value={quickBlockForm.blockType} onChange={(event) => setQuickBlockForm((current) => ({ ...current, blockType: event.target.value }))}>
-                              <option value="temporary">חסימה זמנית</option>
-                              <option value="permanent">חסימה לצמיתות</option>
-                            </select>
-                            {quickBlockForm.blockType === 'temporary' ? (
-                              <input type="datetime-local" value={quickBlockForm.endsAt} onChange={(event) => setQuickBlockForm((current) => ({ ...current, endsAt: event.target.value }))} />
-                            ) : null}
-                            <input placeholder="סיבת חסימה (חובה)" value={quickBlockForm.reasonText} onChange={(event) => setQuickBlockForm((current) => ({ ...current, reasonText: event.target.value }))} />
-                            <div style={{ display: 'flex', gap: '0.5rem' }}>
-                              <button className="btn-primary" style={{ marginTop: 0 }} type="button" onClick={() => submitQuickBlock(thread)}>אשר חסימה</button>
-                              <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setQuickBlockThreadId(null)}>בטל</button>
-                            </div>
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>אין אשכולות ממתינים כרגע.</div>}
-              </div>
-              {threadsQueueList.items.length < threadsQueueList.total ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={threadsQueueList.loadMore} disabled={threadsQueueList.loadingMore}>
-                  {threadsQueueList.loadingMore ? 'טוען...' : 'טען עוד'}
-                </button>
-              ) : null}
-            </div>
-
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ניהול חסימות פורום</h3>
-              <form onSubmit={handleForumBlockSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
-                <select value={blockForm.userId} onChange={(event) => setBlockForm((current) => ({ ...current, userId: event.target.value }))} required>
-                  <option value="">בחר משתמש לחסימה...</option>
-                  {usersList.items.map((u) => (
-                    <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
-                  ))}
-                </select>
-                <select value={blockForm.scope} onChange={(event) => setBlockForm((current) => ({ ...current, scope: event.target.value }))}>
-                  <option value="forum">חסימת פורום בלבד</option>
-                  <option value="account">חסימת חשבון מלאה</option>
-                </select>
-                <select value={blockForm.blockType} onChange={(event) => setBlockForm((current) => ({ ...current, blockType: event.target.value }))}>
-                  <option value="temporary">חסימה זמנית</option>
-                  <option value="permanent">חסימה קבועה</option>
-                </select>
-                {blockForm.blockType === 'temporary' ? (
-                  <input type="datetime-local" value={blockForm.endsAt} onChange={(event) => setBlockForm((current) => ({ ...current, endsAt: event.target.value }))} />
-                ) : null}
-                <input placeholder="סיבת חסימה (חובה)" value={blockForm.reasonText} onChange={(event) => setBlockForm((current) => ({ ...current, reasonText: event.target.value }))} />
-                <button className="btn-primary" type="submit">חסום משתמש</button>
-              </form>
-              <div style={{ display: 'grid', gap: '0.55rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {blocksList.items.map((block) => (
-                  <div key={block.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', alignItems: 'center' }}>
-                    {editingBlockId === block.id ? (
-                      <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
-                        <select value={editingBlockForm.scope} onChange={(event) => setEditingBlockForm((current) => ({ ...current, scope: event.target.value }))}>
-                          <option value="forum">חסימת פורום בלבד</option>
-                          <option value="account">חסימת חשבון מלאה</option>
-                        </select>
-                        <select value={editingBlockForm.blockType} onChange={(event) => setEditingBlockForm((current) => ({ ...current, blockType: event.target.value }))}>
-                          <option value="temporary">חסימה זמנית</option>
-                          <option value="permanent">חסימה קבועה</option>
-                        </select>
-                        {editingBlockForm.blockType === 'temporary' ? <input type="datetime-local" value={editingBlockForm.endsAt} onChange={(event) => setEditingBlockForm((current) => ({ ...current, endsAt: event.target.value }))} /> : null}
-                        <input value={editingBlockForm.reasonText} onChange={(event) => setEditingBlockForm((current) => ({ ...current, reasonText: event.target.value }))} placeholder="סיבת חסימה" />
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveBlockEdit(block.id)}>שמור עריכה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingBlockId(null)}>בטל</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{block.userName} ({block.userEmail})</div>
-                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{block.scope === 'account' ? 'חסימת חשבון מלאה' : 'חסימת פורום'} · {block.blockType} · התחלה: {block.startsAt}</div>
-                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>סיום: {block.endsAt || 'ללא'}</div>
-                          {block.reasonText ? <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>סיבה: {block.reasonText}</div> : null}
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                          {!block.cancelledAt ? <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => handleCancelBlock(block.id)} type="button">בטל חסימה</button> : <span style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>בוטלה</span>}
-                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => startBlockEdit(block)} type="button">עריכה מלאה</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {blocksList.items.length < blocksList.total ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={blocksList.loadMore} disabled={blocksList.loadingMore}>
-                  {blocksList.loadingMore ? 'טוען...' : 'טען עוד'}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>תוכן קהילתי דינמי</h3>
-              <form onSubmit={handleContentSubmit} style={{ display: 'grid', gap: '0.65rem', marginBottom: '1rem' }}>
-                <select value={contentForm.itemType} onChange={(event) => setContentForm((current) => ({ ...current, itemType: event.target.value }))}>
-                  <option value="article">מאמר</option>
-                  <option value="survey">סקר שוק</option>
-                  <option value="guide">מידע כללי</option>
-                </select>
-                <input placeholder="כותרת" value={contentForm.title} onChange={(event) => setContentForm((current) => ({ ...current, title: event.target.value }))} />
-                <textarea placeholder="תוכן" value={contentForm.text} onChange={(event) => setContentForm((current) => ({ ...current, text: event.target.value }))} style={{ minHeight: '90px', resize: 'vertical' }} />
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--ink-soft)', marginBottom: '0.35rem' }}>תמונה לפריט</label>
-                  <input type="file" accept="image/*" onChange={handleContentImageFileChange} />
-                  {contentForm.imageBase64 ? (
-                    <img src={contentForm.imageBase64} alt="תצוגה מקדימה" style={{ marginTop: '0.5rem', height: '90px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)' }} />
-                  ) : null}
-                </div>
-                <button className="btn-primary" type="submit">הוסף פריט תוכן</button>
-              </form>
-              <div style={{ display: 'grid', gap: '0.6rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {contentList.items.map((item) => (
-                  <div key={item.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem' }}>
-                    {editingContentId === item.id ? (
-                      <div style={{ display: 'grid', gap: '0.5rem', width: '100%' }}>
-                        <select value={editingContentForm.itemType} onChange={(event) => setEditingContentForm((current) => ({ ...current, itemType: event.target.value }))}>
-                          <option value="article">מאמר</option>
-                          <option value="survey">סקר שוק</option>
-                          <option value="guide">מידע כללי</option>
-                        </select>
-                        <input value={editingContentForm.title} onChange={(event) => setEditingContentForm((current) => ({ ...current, title: event.target.value }))} placeholder="כותרת" />
-                        <textarea value={editingContentForm.text} onChange={(event) => setEditingContentForm((current) => ({ ...current, text: event.target.value }))} placeholder="תוכן" style={{ minHeight: '80px', resize: 'vertical' }} />
-                        <input type="number" value={editingContentForm.orderNo} onChange={(event) => setEditingContentForm((current) => ({ ...current, orderNo: Number(event.target.value || 0) }))} placeholder="סדר" />
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--ink-soft)', marginBottom: '0.35rem' }}>תמונה לפריט</label>
-                          <input type="file" accept="image/*" onChange={handleEditingContentImageFileChange} />
-                          {(editingContentForm.imageBase64 || editingContentForm.imageLink) ? (
-                            <img src={editingContentForm.imageBase64 || editingContentForm.imageLink} alt="תצוגה מקדימה" style={{ marginTop: '0.5rem', height: '80px', borderRadius: '8px', objectFit: 'contain', background: 'var(--paper-2)' }} />
-                          ) : null}
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveContentEdit(item.id)}>שמור עריכה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingContentId(null)}>בטל</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{item.title}</div>
-                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>{item.itemType}</div>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                          <button className={item.isActive ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0 }} onClick={() => handleContentToggle(item)} type="button">
-                            {item.isActive ? 'הסתר' : 'הפעל'}
-                          </button>
-                          <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => startContentEdit(item)} type="button">עריכה מלאה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0, color: 'var(--coral)' }} onClick={() => handleContentDelete(item.id)} type="button">מחיקה</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {contentList.items.length < contentList.total ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={contentList.loadMore} disabled={contentList.loadingMore}>
-                  {contentList.loadingMore ? 'טוען...' : 'טען עוד'}
-                </button>
-              ) : null}
-            </div>
-
-          </div>
-
-          {/* Users Management */}
-          <div style={{ marginBottom: '3rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 className="font-display" style={{ margin: 0, fontSize: '1.25rem' }}>ניהול משתמשים</h3>
-              <button className="btn-primary" onClick={exportToExcel} type="button">📥 ייצוא Excel</button>
-            </div>
-            <input placeholder="חיפוש לפי שם, מייל או מספר כרטיס" value={userQuery} onChange={(event) => setUserQuery(event.target.value)} />
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--line)' }}>
-                    <th style={{ textAlign: 'right', padding: '0.75rem', fontWeight: 700 }}>שם</th>
-                    <th style={{ textAlign: 'right', padding: '0.75rem', fontWeight: 700 }}>אימייל</th>
-                    <th style={{ textAlign: 'right', padding: '0.75rem', fontWeight: 700 }}>סטטוס</th>
-                    <th style={{ textAlign: 'right', padding: '0.75rem', fontWeight: 700 }}>יתרה</th>
-                    <th style={{ textAlign: 'right', padding: '0.75rem', fontWeight: 700 }}>פעולות</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredUsers.map(u => (
-                    <Fragment key={u.id}>
-                      <tr style={{ borderBottom: '1px solid var(--line)' }}>
-                        <td style={{ padding: '0.75rem' }}>{u.name}</td>
-                        <td style={{ padding: '0.75rem', fontSize: '0.85rem', color: 'var(--ink-soft)' }}>{u.email}</td>
-                        <td style={{ padding: '0.75rem' }}>
-                          <span style={{
-                            display: 'inline-block',
-                            padding: '0.25rem 0.6rem',
-                            borderRadius: '999px',
-                            background: u.status === 'active' ? 'rgba(47,111,98,0.12)' : 'rgba(193,72,61,0.12)',
-                            color: u.status === 'active' ? 'var(--teal)' : 'var(--coral)',
-                            fontSize: '0.8rem',
-                            fontWeight: 600,
-                          }}>
-                            {u.status === 'active' ? '✓ פעיל' : '✗ חסום'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.75rem', fontWeight: 600 }}>₪{u.balance}</td>
-                        <td style={{ padding: '0.75rem' }}>
-                          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                            <button className="btn-ghost" style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', marginTop: 0 }} onClick={() => handleUserStatus(u.id, u.status === 'active' ? 'inactive' : 'active')} type="button">
-                              {u.status === 'active' ? 'חסום' : 'הפעל'}
-                            </button>
-                            <button className="btn-primary" style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', marginTop: 0 }} onClick={() => handleCredit(u.id)} type="button">זיכוי</button>
-                            <button className="btn-ghost" style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', marginTop: 0 }} onClick={() => toggleBanHistory(u.id)} type="button">
-                              {banHistoryUserId === u.id ? 'סגור היסטוריה' : 'היסטוריית חסימות'}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                      {banHistoryUserId === u.id ? (
-                        <tr style={{ borderBottom: '1px solid var(--line)' }}>
-                          <td colSpan={5} style={{ padding: '0.75rem', background: 'var(--paper-2)' }}>
-                            {banHistoryLoading ? (
-                              <div style={{ color: 'var(--ink-soft)' }}>טוען היסטוריה...</div>
-                            ) : banHistory.length ? (
-                              <div style={{ display: 'grid', gap: '0.5rem' }}>
-                                {banHistory.map((block) => (
-                                  <div key={block.id} style={{ fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-                                    <div>
-                                      <strong>{block.scope === 'account' ? 'חסימת חשבון מלאה' : 'חסימת פורום'}</strong>
-                                      {' · '}{block.blockType === 'permanent' ? 'לצמיתות' : `עד ${String(block.endsAt || '').slice(0, 16).replace('T', ' ')}`}
-                                      {block.reasonText ? <> · סיבה: {block.reasonText}</> : null}
-                                    </div>
-                                    <div style={{ color: 'var(--ink-soft)' }}>
-                                      {block.cancelledAt ? `בוטלה ב-${String(block.cancelledAt).slice(0, 16).replace('T', ' ')}` : 'פעילה'}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div style={{ color: 'var(--ink-soft)' }}>אין היסטוריית חסימות למשתמש זה.</div>
-                            )}
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-              {usersList.total > 0 && (
-                <p style={{ marginTop: '0.75rem', color: 'var(--ink-soft)', fontSize: '0.9rem' }}>
-                  מציג {filteredUsers.length} מתוך {usersList.total} משתמשים
-                  {usersList.items.length < usersList.total ? (
-                    <button className="btn-ghost" style={{ marginTop: 0, marginRight: '0.75rem' }} type="button" onClick={usersList.loadMore} disabled={usersList.loadingMore}>
-                      {usersList.loadingMore ? 'טוען...' : 'טען עוד'}
-                    </button>
-                  ) : null}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
-                <h3 className="font-display" style={{ margin: 0, fontSize: '1.25rem' }}>ניהול פורום וסינון תכנים</h3>
-                <select value={postFilter} onChange={(event) => setPostFilter(event.target.value)} style={{ maxWidth: '180px' }}>
-                  <option value="all">כל הפוסטים</option>
-                  <option value="visible">גלויים</option>
-                  <option value="flagged">מסומנים</option>
-                  <option value="hidden">מוסתרים</option>
-                </select>
-              </div>
-              <div style={{ display: 'grid', gap: '0.75rem', maxHeight: '420px', overflowY: 'auto' }}>
-                {filteredPosts.map((post) => (
-                  <div key={post.id} className="tile">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.5rem' }}>
-                      <strong>{post.author}</strong>
-                      <span style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>{post.createdAt}</span>
-                    </div>
-                    <p style={{ marginTop: 0 }}>{post.text}</p>
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => handlePostStatus(post.id, 'visible')} type="button">אשר</button>
-                      <button className="btn-ghost" style={{ marginTop: 0 }} onClick={() => handlePostStatus(post.id, 'flagged')} type="button">סמן לבדיקה</button>
-                      <button className="btn-primary" style={{ marginTop: 0 }} onClick={() => handlePostStatus(post.id, 'hidden')} type="button">הסתר</button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ביצועי סקרים</h3>
-              <div style={{ display: 'grid', gap: '1rem' }}>
-                {summary.surveys.map((survey) => (
-                  <div key={survey.id} className="tile">
-                    <div style={{ fontWeight: 700, marginBottom: '0.75rem' }}>{survey.title}</div>
-                    <div style={{ display: 'grid', gap: '0.55rem' }}>
-                      {survey.answers.map((answer) => (
-                        <div key={answer.label}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
-                            <span>{answer.label}</span>
-                            <span className="font-num">{answer.count}</span>
-                          </div>
-                          <div style={{ height: '8px', background: 'var(--paper-2)', borderRadius: '999px', overflow: 'hidden' }}>
-                            <div style={{ width: `${Math.min(100, Number(answer.count))}%`, height: '100%', background: 'var(--coral)' }} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ניהול באנרים ופרסום</h3>
-              <form onSubmit={handleBannerSubmit} style={{ display: 'grid', gap: '0.75rem', marginBottom: '1rem' }}>
-                <input placeholder="כותרת באנר" value={bannerForm.title} onChange={(event) => setBannerForm((current) => ({ ...current, title: event.target.value }))} />
-                <select value={bannerForm.placement} onChange={(event) => setBannerForm((current) => ({ ...current, placement: event.target.value }))}>
-                  <option>עמוד הבית</option>
-                  <option>עמוד הטבות</option>
-                  <option>עמוד קהילה</option>
-                </select>
-                <input type="file" accept="image/*" onChange={handleBannerFileChange} />
-                <input placeholder="או נתיב תמונה קיים, למשל /uploads/banner-1.jpg" value={bannerForm.imagePath} onChange={(event) => setBannerForm((current) => ({ ...current, imagePath: event.target.value }))} />
-                <button className="btn-primary" type="submit">הוסף באנר</button>
-              </form>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {summary.banners.map((banner) => (
-                  <div key={banner.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
-                    <div>
-                      <div style={{ fontWeight: 700 }}>{banner.title}</div>
-                      <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>{banner.placement}</div>
-                      <div style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>{banner.imagePath || 'ללא תמונה'}</div>
-                      {banner.imagePath ? <img src={banner.imagePath} alt={banner.title} style={{ width: '120px', height: '60px', objectFit: 'cover', borderRadius: '10px', marginTop: '0.5rem' }} /> : null}
-                    </div>
-                    <button className={banner.status === 'active' ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0 }} onClick={() => handleBannerStatus(banner.id, banner.status === 'active' ? 'draft' : 'active')} type="button">
-                      {banner.status === 'active' ? 'העבר לטיוטה' : 'הפעל'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>יומן דיוור</h3>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                {broadcastsList.items.length ? broadcastsList.items.map((item) => (
-                  <div key={item.id} className="tile">
-                    <div style={{ fontWeight: 700 }}>{item.subject}</div>
-                    <div style={{ color: 'var(--ink-soft)', fontSize: '0.85rem' }}>נשלח ל-{item.recipients} מנויים</div>
-                    <div style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>{item.createdAt}</div>
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נשלחו הודעות מרוכזות.</div>}
-              </div>
-              {broadcastsList.items.length < broadcastsList.total ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={broadcastsList.loadMore} disabled={broadcastsList.loadingMore}>
-                  {broadcastsList.loadingMore ? 'טוען...' : 'טען עוד'}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', marginBottom: '3rem' }}>
-            <div className="card card-body">
-              <h3 className="font-display" style={{ marginTop: 0, marginBottom: '1rem', fontSize: '1.25rem' }}>ניהול הודעות מנהל (באנר בעמוד הקהילה)</h3>
-              <form onSubmit={handleAnnouncementSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 120px auto', gap: '0.75rem', marginBottom: '1rem', alignItems: 'start' }}>
-                <input placeholder="טקסט ההודעה" value={announcementForm.bannerText} onChange={(event) => setAnnouncementForm((current) => ({ ...current, bannerText: event.target.value }))} />
-                <input type="number" placeholder="סדר הצגה" value={announcementForm.orderNo} onChange={(event) => setAnnouncementForm((current) => ({ ...current, orderNo: event.target.value }))} />
-                <button className="btn-primary" type="submit" style={{ marginTop: 0 }}>הוסף הודעה</button>
-              </form>
-              <div style={{ display: 'grid', gap: '0.65rem' }}>
-                {announcementsList.items.length ? announcementsList.items.map((announcement) => (
-                  <div key={announcement.id} className="tile" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'center' }}>
-                    {editingAnnouncementId === announcement.id ? (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '0.5rem', width: '100%' }}>
-                        <input value={editingAnnouncementForm.bannerText} onChange={(event) => setEditingAnnouncementForm((current) => ({ ...current, bannerText: event.target.value }))} placeholder="טקסט ההודעה" />
-                        <input type="number" value={editingAnnouncementForm.orderNo} onChange={(event) => setEditingAnnouncementForm((current) => ({ ...current, orderNo: event.target.value }))} placeholder="סדר הצגה" />
-                        <div style={{ display: 'flex', gap: '0.5rem', gridColumn: '1 / -1' }}>
-                          <button className="btn-teal" style={{ marginTop: 0 }} type="button" onClick={() => saveAnnouncementEdit(announcement.id)}>שמור עריכה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0 }} type="button" onClick={() => setEditingAnnouncementId(null)}>בטל</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{announcement.bannerText}</div>
-                          <div style={{ fontSize: '0.8rem', color: 'var(--ink-soft)' }}>סדר הצגה: {announcement.orderNo}</div>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                          <button className={announcement.isActive ? 'btn-ghost' : 'btn-teal'} style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => handleAnnouncementToggle(announcement)}>
-                            {announcement.isActive ? 'הסתר' : 'הפעל'}
-                          </button>
-                          <button className="btn-primary" style={{ marginTop: 0, fontSize: '0.8rem' }} type="button" onClick={() => startAnnouncementEdit(announcement)}>עריכה</button>
-                          <button className="btn-ghost" style={{ marginTop: 0, fontSize: '0.8rem', color: 'var(--coral)' }} type="button" onClick={() => handleAnnouncementDelete(announcement.id)}>מחיקה</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נוספו הודעות מנהל.</div>}
-              </div>
-              {announcementsList.items.length < announcementsList.total ? (
-                <button className="btn-ghost" style={{ marginTop: '0.9rem' }} type="button" onClick={announcementsList.loadMore} disabled={announcementsList.loadingMore}>
-                  {announcementsList.loadingMore ? 'טוען...' : 'טען עוד'}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Newsletter */}
-          <div>
-            <h3 className="font-display" style={{ marginBottom: '1rem', fontSize: '1.25rem' }}>דיוור ותקשורת</h3>
-            {!showNewsletter ? (
-              <button className="btn-primary" onClick={() => setShowNewsletter(true)} type="button">✉️ שלח הודעה לכל המשתמשים</button>
-            ) : (
-              <div className="card card-body" style={{ maxWidth: '600px' }}>
-                <input
-                  placeholder="כותרת ההודעה"
-                  value={newsletterSubject}
-                  onChange={(e) => setNewsletterSubject(e.target.value)}
-                  style={{ marginBottom: '0.75rem' }}
-                />
-                <textarea
-                  placeholder="כתוב הודעה לכל מנויי המערכת..."
-                  value={newsletterText}
-                  onChange={(e) => setNewsletterText(e.target.value)}
-                  style={{ width: '100%', height: '120px', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--line)', fontFamily: 'inherit', resize: 'vertical', direction: 'rtl' }}
-                />
-                <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1rem' }}>
-                  <button className="btn-primary" onClick={sendNewsletter} type="button">שלח</button>
-                  <button className="btn-ghost" onClick={() => setShowNewsletter(false)} type="button">בטל</button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div style={{ marginTop: '3rem' }}>
-            <h3 className="font-display" style={{ marginBottom: '1rem', fontSize: '1.25rem' }}>יומן פעולות מנהל (Audit)</h3>
-            <div className="card card-body" style={{ maxHeight: '420px', overflowY: 'auto' }}>
-              <div style={{ display: 'grid', gap: '0.7rem' }}>
-                {auditLogs.length ? auditLogs.map((log) => (
-                  <div key={log.id} className="tile" style={{ padding: '0.8rem 0.9rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '0.9rem' }}>{log.action}</strong>
-                      <span style={{ color: 'var(--ink-soft)', fontSize: '0.8rem' }}>{log.createdAt}</span>
-                    </div>
-                    <div style={{ marginTop: '0.3rem', color: 'var(--ink-soft)', fontSize: '0.85rem' }}>
-                      {log.actorEmail} · {log.entityType} #{log.entityId || '-'}
-                    </div>
-                    {log.details ? (
-                      <pre style={{ margin: '0.5rem 0 0', background: 'var(--paper-2)', padding: '0.5rem', borderRadius: '8px', fontSize: '0.75rem', overflowX: 'auto' }}>{JSON.stringify(log.details, null, 2)}</pre>
-                    ) : null}
-                  </div>
-                )) : <div style={{ color: 'var(--ink-soft)' }}>עדיין לא נרשמו פעולות ניהול.</div>}
-              </div>
-            </div>
-            {auditLogsCursor ? (
-              <button className="btn-ghost" style={{ marginTop: '0.75rem' }} type="button" onClick={loadMoreAuditLogs} disabled={auditLogsLoadingMore}>
-                {auditLogsLoadingMore ? 'טוען...' : 'טען עוד'}
-              </button>
-            ) : null}
-          </div>
+          {activeTab === 'audit' && (
+            <AdminAuditTab
+              auditLogs={auditLogs}
+              auditLogsCursor={auditLogsCursor}
+              loadMoreAuditLogs={loadMoreAuditLogs}
+              auditLogsLoadingMore={auditLogsLoadingMore}
+            />
+          )}
         </div>
       </section>
     </>

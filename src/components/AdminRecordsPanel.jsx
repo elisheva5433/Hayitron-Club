@@ -100,8 +100,26 @@ export default function AdminRecordsPanel({
             עמוד {safePage} מתוך {totalPages} · {filteredRecords.length} רשומות
           </span>
           <div style={{ display: 'flex', gap: '0.4rem' }}>
-            <button className="btn-ghost" type="button" style={{ marginTop: 0, fontSize: '0.82rem' }} disabled={safePage <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>הקודם</button>
-            <button className="btn-ghost" type="button" style={{ marginTop: 0, fontSize: '0.82rem' }} disabled={safePage >= totalPages} onClick={() => setPage((current) => Math.min(totalPages, current + 1))}>הבא</button>
+            <button
+              className="btn-ghost"
+              type="button"
+              style={{ marginTop: 0, fontSize: '0.82rem' }}
+              disabled={safePage <= 1}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setPage((current) => Math.max(1, current - 1));
+              }}
+            >הקודם</button>
+            <button
+              className="btn-ghost"
+              type="button"
+              style={{ marginTop: 0, fontSize: '0.82rem' }}
+              disabled={safePage >= totalPages}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setPage((current) => Math.min(totalPages, current + 1));
+              }}
+            >הבא</button>
           </div>
         </div>
       ) : null}
